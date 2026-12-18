@@ -1,0 +1,43 @@
+{
+  "name": "tracemind",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TraceMind — Field Operations Intelligence SaaS Platform",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=20.19.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:web": "turbo run dev --filter=@tracemind/web",
+    "dev:api": "turbo run dev --filter=@tracemind/api",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,mjs,json,md,css,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,mjs,json,md,css,yml,yaml}\"",
+    "db:generate": "pnpm --filter @tracemind/api db:generate",
+    "db:migrate": "pnpm --filter @tracemind/api db:migrate",
+    "db:migrate:deploy": "pnpm --filter @tracemind/api db:migrate:deploy",
+    "db:seed": "pnpm --filter @tracemind/api db:seed",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3",
+    "turbo": "^2.11.17",
+    "typescript": "^5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "argon2",
+      "esbuild",
+      "prisma"
+    ]
+  }
+}

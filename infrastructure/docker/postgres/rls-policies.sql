@@ -1,0 +1,13 @@
+-- Defense-in-depth Row-Level Security (RLS) policy template for TraceMind
+-- The application sets `SET LOCAL app.current_organization_id = '<uuid>';` inside
+-- tenant-scoped transactions when RLS enforcement is active.
+-- Note: Use a non-superuser database role in production so FORCE ROW LEVEL SECURITY applies.
+
+-- Example for tenant-scoped tables:
+-- ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+-- ALTER TABLE users FORCE ROW LEVEL SECURITY;
+-- CREATE POLICY users_tenant_isolation ON users
+--   USING (
+--     current_setting('app.current_organization_id', true) IS NULL
+--     OR organization_id::text = current_setting('app.current_organization_id', true)
+--   );

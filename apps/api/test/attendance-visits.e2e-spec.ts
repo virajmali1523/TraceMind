@@ -1,0 +1,709 @@
+import { INestApplication, ValidationPipe, VersioningType } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test, TestingModule } from '@nestjs/testing';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import request from 'supertest';
+import { AppModule } from '@/app.module';
+import { PrismaService } from '@/database/prisma.service';
+import { SYSTEM_ROLE_PERMISSIONS } from '@/modules/auth/role-defaults';
+import {
+  AttendanceStatus,
+  SystemRole,
+  VisitStatus,
+  VisitVerificationStatus,
+} from '@tracemind/shared-types';
+
+const ORG_A_ID = '11111111-1111-4111-8111-111111111111';
+const ORG_B_ID = '22222222-2222-4222-8222-222222222222';
+const TEAM_1_ID = '33333333-3333-4333-8333-333333333331';
+const TEAM_2_ID = '33333333-3333-4333-8333-333333333332';
+
+const IDS = {
+  orgAAdmin: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+  tl1: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',
+  tl2: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
+  emp1: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5',
+  emp4: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6',
+  orgBAdmin: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+  orgBEmp7: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+  custA: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+  attEmp4: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee4',
+  attOrgB: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee7',
+  visitScheduled: 'ffffffff-ffff-4fff-8fff-fffffffffff1',
+  visitEmp4: 'ffffffff-ffff-4fff-8fff-fffffffffff4',
+  visitOrgB: 'ffffffff-ffff-4fff-8fff-fffffffffff7',
+};
+
+describe('Attendance & Visit Management Security (e2e)', () => {
+  let app: INestApplication | undefined;
+  let jwtService: JwtService;
+  let tempUploadDir: string;
+
+  const auditLogs: Array<Record<string, unknown>> = [];
+  const attendanceRecords: Array<Record<string, unknown>> = [];
+  const visits: Array<Record<string, unknown>> = [];
+  const visitEvidences: Array<Record<string, unknown>> = [];
+
+  const orgs = [
+    {
+      id: ORG_A_ID,
+      name: 'Org A',
+      slug: 'org-a',
+      industry: 'Real Estate Sales',
+      timezone: 'UTC',
+      subscriptionTier: 'ENTERPRISE',
+      workdayStartHour: 9,
+      defaultGeofenceM: 150,
+      isActive: true,
+      deletedAt: null,
+    },
+    {
+      id: ORG_B_ID,
+      name: 'Org B',
+      slug: 'org-b',
+      industry: 'Property Inspection',
+      timezone: 'UTC',
+      subscriptionTier: 'GROWTH',
+      workdayStartHour: 9,
+      defaultGeofenceM: 150,
+      isActive: true,
+      deletedAt: null,
+    },
+  ];
+
+  const buildRole = (systemRole: SystemRole) => ({
+    id: `role-${systemRole}`,
+    name: systemRole,
+    systemRole,
+    permissions: SYSTEM_ROLE_PERMISSIONS[systemRole].map((code) => ({
+      permission: { code },
+    })),
+  });
+
+  const users = [
+    {
+      id: IDS.orgAAdmin,
+      organizationId: ORG_A_ID,
+      email: 'demo.org@gmail.com',
+      firstName: 'OrgA',
+      lastName: 'Admin',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.ORGANIZATION_ADMIN),
+      organization: orgs[0]!,
+      teamMemberships: [],
+    },
+    {
+      id: IDS.tl1,
+      organizationId: ORG_A_ID,
+      email: 'demo.tl1@gmail.com',
+      firstName: 'TL',
+      lastName: 'One',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.TEAM_LEADER),
+      organization: orgs[0]!,
+      teamMemberships: [],
+    },
+    {
+      id: IDS.emp1,
+      organizationId: ORG_A_ID,
+      email: 'demo.emp1@gmail.com',
+      firstName: 'Emp',
+      lastName: 'One',
+      employeeCode: 'EMP-1',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.FIELD_AGENT),
+      organization: orgs[0]!,
+      teamMemberships: [{ team: { id: TEAM_1_ID, name: 'Alpha Team' } }],
+    },
+    {
+      id: IDS.emp4,
+      organizationId: ORG_A_ID,
+      email: 'demo.emp4@gmail.com',
+      firstName: 'Emp',
+      lastName: 'Four',
+      employeeCode: 'EMP-4',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.FIELD_AGENT),
+      organization: orgs[0]!,
+      teamMemberships: [{ team: { id: TEAM_2_ID, name: 'Bravo Team' } }],
+    },
+    {
+      id: IDS.orgBAdmin,
+      organizationId: ORG_B_ID,
+      email: 'orgb.admin@gmail.com',
+      firstName: 'OrgB',
+      lastName: 'Admin',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.ORGANIZATION_ADMIN),
+      organization: orgs[1]!,
+      teamMemberships: [],
+    },
+    {
+      id: IDS.orgBEmp7,
+      organizationId: ORG_B_ID,
+      email: 'orgb.emp7@gmail.com',
+      firstName: 'Emp',
+      lastName: 'Seven',
+      employeeCode: 'EMP-7',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.FIELD_AGENT),
+      organization: orgs[1]!,
+      teamMemberships: [],
+    },
+  ];
+
+  const teams = [
+    { id: TEAM_1_ID, organizationId: ORG_A_ID, leaderId: IDS.tl1, name: 'Alpha Team', deletedAt: null },
+    { id: TEAM_2_ID, organizationId: ORG_A_ID, leaderId: IDS.tl2, name: 'Bravo Team', deletedAt: null },
+  ];
+
+  const teamMembers = [
+    { organizationId: ORG_A_ID, teamId: TEAM_1_ID, userId: IDS.emp1 },
+    { organizationId: ORG_A_ID, teamId: TEAM_2_ID, userId: IDS.emp4 },
+  ];
+
+  const customers = [
+    {
+      id: IDS.custA,
+      organizationId: ORG_A_ID,
+      name: 'Skyline Residences',
+      city: 'Mumbai',
+      latitude: 19.0653,
+      longitude: 72.8681,
+      geofenceRadiusM: 150,
+      deletedAt: null,
+    },
+  ];
+
+  beforeAll(async () => {
+    tempUploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tracemind-uploads-'));
+    process.env.STORAGE_LOCAL_DIR = tempUploadDir;
+
+    attendanceRecords.push(
+      {
+        id: IDS.attEmp4,
+        organizationId: ORG_A_ID,
+        userId: IDS.emp4,
+        attendanceDate: new Date('2026-12-18T00:00:00.000Z'),
+        status: AttendanceStatus.PRESENT,
+        punchInAt: new Date('2026-12-18T09:00:00.000Z'),
+        punchOutAt: null,
+        user: users[3],
+        organization: orgs[0],
+      },
+      {
+        id: IDS.attOrgB,
+        organizationId: ORG_B_ID,
+        userId: IDS.orgBEmp7,
+        attendanceDate: new Date('2026-12-18T00:00:00.000Z'),
+        status: AttendanceStatus.PRESENT,
+        punchInAt: new Date('2026-12-18T09:00:00.000Z'),
+        punchOutAt: null,
+        user: users[5],
+        organization: orgs[1],
+      },
+    );
+
+    visits.push(
+      {
+        id: IDS.visitScheduled,
+        organizationId: ORG_A_ID,
+        customerId: IDS.custA,
+        agentId: IDS.emp1,
+        status: VisitStatus.SCHEDULED,
+        verificationStatus: VisitVerificationStatus.PENDING,
+        isWithinGeofence: false,
+        createdAt: new Date(),
+        deletedAt: null,
+        customer: customers[0],
+        agent: users[2],
+        evidences: [],
+      },
+      {
+        id: IDS.visitEmp4,
+        organizationId: ORG_A_ID,
+        customerId: IDS.custA,
+        agentId: IDS.emp4,
+        status: VisitStatus.CHECKED_OUT,
+        verificationStatus: VisitVerificationStatus.PENDING,
+        checkedInAt: new Date('2026-12-18T10:00:00.000Z'),
+        checkedOutAt: new Date('2026-12-18T10:45:00.000Z'),
+        isWithinGeofence: true,
+        createdAt: new Date(),
+        deletedAt: null,
+        customer: customers[0],
+        agent: users[3],
+        evidences: [],
+      },
+      {
+        id: IDS.visitOrgB,
+        organizationId: ORG_B_ID,
+        customerId: IDS.custA,
+        agentId: IDS.orgBEmp7,
+        status: VisitStatus.CHECKED_OUT,
+        verificationStatus: VisitVerificationStatus.PENDING,
+        checkedInAt: new Date('2026-12-18T10:00:00.000Z'),
+        checkedOutAt: new Date('2026-12-18T10:45:00.000Z'),
+        isWithinGeofence: true,
+        createdAt: new Date(),
+        deletedAt: null,
+        customer: customers[0],
+        agent: users[5],
+        evidences: [],
+      },
+    );
+
+    const matchesIdFilter = (val: string, filter: unknown): boolean => {
+      if (!filter) return true;
+      if (typeof filter === 'string') return val === filter;
+      if (typeof filter === 'object' && filter !== null && 'in' in filter) {
+        return (filter as { in: string[] }).in.includes(val);
+      }
+      return true;
+    };
+
+    const mockPrisma: Record<string, unknown> = {
+      $connect: jest.fn(),
+      $disconnect: jest.fn(),
+      $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $transaction: jest.fn(async (cb: unknown): Promise<unknown> => {
+        if (typeof cb === 'function') return cb(mockPrisma);
+        return Promise.all(cb as Array<Promise<unknown>>);
+      }),
+      auditLog: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const entry = { id: `audit-${auditLogs.length + 1}`, ...data };
+          auditLogs.push(entry);
+          return entry;
+        }),
+      },
+      activityEvent: { create: jest.fn().mockResolvedValue({ id: 'act-1' }) },
+      notification: { create: jest.fn().mockResolvedValue({ id: 'notif-1' }) },
+      organization: {
+        findFirst: jest.fn(async ({ where }: { where: { id: string } }) =>
+          orgs.find((o) => o.id === where.id) ?? null,
+        ),
+      },
+      user: {
+        findFirst: jest.fn(async ({ where }: { where: { id?: string } }) =>
+          users.find((u) => u.id === where.id) ?? null,
+        ),
+      },
+      team: {
+        findMany: jest.fn(async ({ where }: { where: { organizationId?: string; leaderId?: string } }) =>
+          teams
+            .filter(
+              (t) =>
+                (!where.organizationId || t.organizationId === where.organizationId) &&
+                (!where.leaderId || t.leaderId === where.leaderId),
+            )
+            .map((t) => ({
+              ...t,
+              members: teamMembers.filter((tm) => tm.teamId === t.id),
+            })),
+        ),
+      },
+      teamMember: {
+        findMany: jest.fn(async ({ where }: { where: { teamId: string } }) =>
+          teamMembers.filter((tm) => tm.teamId === where.teamId),
+        ),
+      },
+      customer: {
+        findFirst: jest.fn(async ({ where }: { where: { id: string; organizationId: string } }) =>
+          customers.find((c) => c.id === where.id && c.organizationId === where.organizationId) ??
+          null,
+        ),
+      },
+      attendance: {
+        findMany: jest.fn(async ({ where }: { where: { organizationId?: string; userId?: unknown } }) =>
+          attendanceRecords.filter(
+            (r) =>
+              (!where.organizationId || r.organizationId === where.organizationId) &&
+              matchesIdFilter(r.userId as string, where.userId),
+          ),
+        ),
+        count: jest.fn(async ({ where }: { where: { organizationId?: string; userId?: unknown } }) =>
+          attendanceRecords.filter(
+            (r) =>
+              (!where.organizationId || r.organizationId === where.organizationId) &&
+              matchesIdFilter(r.userId as string, where.userId),
+          ).length,
+        ),
+        findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+          attendanceRecords.find(
+            (r) =>
+              (!where.id || r.id === where.id) &&
+              (!where.organizationId || r.organizationId === where.organizationId) &&
+              (!where.userId || r.userId === where.userId) &&
+              (!where.attendanceDate ||
+                (r.attendanceDate as Date).getTime() ===
+                  (where.attendanceDate as Date).getTime()),
+          ) ?? null,
+        ),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const rec = {
+            id: `eeeeeeee-eeee-4eee-8eee-eeeeeeee000${attendanceRecords.length + 1}`,
+            user: users.find((u) => u.id === data.userId),
+            organization: orgs.find((o) => o.id === data.organizationId),
+            ...data,
+          };
+          attendanceRecords.push(rec);
+          return rec;
+        }),
+        update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          const idx = attendanceRecords.findIndex((r) => r.id === where.id);
+          attendanceRecords[idx] = { ...attendanceRecords[idx]!, ...data };
+          return attendanceRecords[idx];
+        }),
+      },
+      visit: {
+        findMany: jest.fn(async ({ where }: { where: { organizationId?: string; agentId?: unknown } }) =>
+          visits.filter(
+            (v) =>
+              (!where.organizationId || v.organizationId === where.organizationId) &&
+              matchesIdFilter(v.agentId as string, where.agentId),
+          ),
+        ),
+        count: jest.fn(async ({ where }: { where: { organizationId?: string; agentId?: unknown } }) =>
+          visits.filter(
+            (v) =>
+              (!where.organizationId || v.organizationId === where.organizationId) &&
+              matchesIdFilter(v.agentId as string, where.agentId),
+          ).length,
+        ),
+        findFirst: jest.fn(async ({ where }: { where: { id: string; organizationId?: string } }) =>
+          visits.find(
+            (v) =>
+              v.id === where.id &&
+              (!where.organizationId || v.organizationId === where.organizationId),
+          ) ?? null,
+        ),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const rec = {
+            id: `ffffffff-ffff-4fff-8fff-ffffffff000${visits.length + 1}`,
+            createdAt: new Date(),
+            deletedAt: null,
+            customer: customers.find((c) => c.id === data.customerId),
+            agent: users.find((u) => u.id === data.agentId),
+            evidences: [],
+            ...data,
+          };
+          visits.push(rec);
+          return rec;
+        }),
+        update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          const idx = visits.findIndex((v) => v.id === where.id);
+          visits[idx] = { ...visits[idx]!, ...data };
+          return visits[idx];
+        }),
+      },
+      visitEvidence: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const rec = {
+            id: `99999999-9999-4999-8999-99999999000${visitEvidences.length + 1}`,
+            createdAt: new Date(),
+            ...data,
+          };
+          visitEvidences.push(rec);
+          const vIdx = visits.findIndex((v) => v.id === data.visitId);
+          if (vIdx >= 0) {
+            (visits[vIdx]!.evidences as Array<Record<string, unknown>>).push(rec);
+          }
+          return rec;
+        }),
+        findFirst: jest.fn(
+          async ({
+            where,
+          }: {
+            where: { id: string; visitId: string; organizationId: string };
+          }) =>
+            visitEvidences.find(
+              (ev) =>
+                ev.id === where.id &&
+                ev.visitId === where.visitId &&
+                ev.organizationId === where.organizationId,
+            ) ?? null,
+        ),
+      },
+    };
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(mockPrisma)
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api');
+    app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+
+    jwtService = moduleFixture.get(JwtService);
+  });
+
+  afterAll(async () => {
+    if (app) await app.close();
+    if (tempUploadDir) {
+      await fs.rm(tempUploadDir, { recursive: true, force: true });
+    }
+  });
+
+  const signToken = (
+    userId: string,
+    orgId: string,
+    role: SystemRole,
+    email: string,
+    platform: 'web' | 'mobile' = 'web',
+  ) =>
+    jwtService.signAsync(
+      { sub: userId, orgId, role, email, platform },
+      { secret: process.env.JWT_ACCESS_SECRET },
+    );
+
+  it('1. Mobile punch-in/out lifecycle, invalid transitions, and web punch rejection', async () => {
+    const emp1Token = await signToken(
+      IDS.emp1,
+      ORG_A_ID,
+      SystemRole.FIELD_AGENT,
+      'demo.emp1@gmail.com',
+      'mobile',
+    );
+    const orgAToken = await signToken(
+      IDS.orgAAdmin,
+      ORG_A_ID,
+      SystemRole.ORGANIZATION_ADMIN,
+      'demo.org@gmail.com',
+      'web',
+    );
+
+    // Web user cannot punch in
+    await request(app!.getHttpServer())
+      .post('/api/v1/attendance/punch-in')
+      .set('Authorization', `Bearer ${orgAToken}`)
+      .send({ latitude: 19.0653, longitude: 72.8681 })
+      .expect(403);
+
+    // Punch-out before punch-in fails
+    await request(app!.getHttpServer())
+      .post('/api/v1/attendance/punch-out')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({ latitude: 19.0653, longitude: 72.8681 })
+      .expect(400);
+
+    // Valid mobile punch-in
+    const punchInRes = await request(app!.getHttpServer())
+      .post('/api/v1/attendance/punch-in')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({
+        latitude: 19.0653,
+        longitude: 72.8681,
+        recordedAt: '2026-12-18T08:30:00.000Z',
+      })
+      .expect(201);
+
+    expect(punchInRes.body.data.status).toBe(AttendanceStatus.PRESENT);
+
+    // Duplicate punch-in on same date rejected
+    await request(app!.getHttpServer())
+      .post('/api/v1/attendance/punch-in')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({
+        latitude: 19.0653,
+        longitude: 72.8681,
+        recordedAt: '2026-12-18T09:00:00.000Z',
+      })
+      .expect(409);
+
+    // Punch-out earlier than punch-in rejected
+    await request(app!.getHttpServer())
+      .post('/api/v1/attendance/punch-out')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({
+        latitude: 19.0653,
+        longitude: 72.8681,
+        recordedAt: '2026-12-18T07:00:00.000Z',
+      })
+      .expect(400);
+
+    // Valid mobile punch-out
+    const punchOutRes = await request(app!.getHttpServer())
+      .post('/api/v1/attendance/punch-out')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({
+        latitude: 19.0655,
+        longitude: 72.8683,
+        recordedAt: '2026-12-18T17:00:00.000Z',
+      })
+      .expect(201);
+
+    expect(punchOutRes.body.data.totalMinutes).toBe(510);
+    expect(auditLogs.some((a) => a.action === 'attendance.punched_in')).toBe(true);
+    expect(auditLogs.some((a) => a.action === 'attendance.punched_out')).toBe(true);
+  });
+
+  it('2. Organization and Team-level attendance isolation', async () => {
+    const tl1Token = await signToken(IDS.tl1, ORG_A_ID, SystemRole.TEAM_LEADER, 'demo.tl1@gmail.com');
+    const orgAToken = await signToken(
+      IDS.orgAAdmin,
+      ORG_A_ID,
+      SystemRole.ORGANIZATION_ADMIN,
+      'demo.org@gmail.com',
+    );
+
+    // TL1 sees only EMP1, never EMP4 or OrgB
+    const tlList = await request(app!.getHttpServer())
+      .get('/api/v1/attendance')
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .expect(200);
+    expect(tlList.body.data.items.every((r: { userId: string }) => r.userId === IDS.emp1)).toBe(true);
+
+    // TL1 querying TL2's employee attendance detail is denied
+    await request(app!.getHttpServer())
+      .get(`/api/v1/attendance/${IDS.attEmp4}`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .expect(403);
+
+    // Cross-organization attendance denied
+    await request(app!.getHttpServer())
+      .get(`/api/v1/attendance/${IDS.attOrgB}`)
+      .set('Authorization', `Bearer ${orgAToken}`)
+      .expect(404);
+  });
+
+  it('3. Visit check-in/out, geofence calculation, evidence upload/download, review & audit logs', async () => {
+    const emp1Token = await signToken(
+      IDS.emp1,
+      ORG_A_ID,
+      SystemRole.FIELD_AGENT,
+      'demo.emp1@gmail.com',
+      'mobile',
+    );
+    const tl1Token = await signToken(IDS.tl1, ORG_A_ID, SystemRole.TEAM_LEADER, 'demo.tl1@gmail.com');
+    const orgBToken = await signToken(
+      IDS.orgBAdmin,
+      ORG_B_ID,
+      SystemRole.ORGANIZATION_ADMIN,
+      'orgb.admin@gmail.com',
+    );
+
+    // Cannot check out a SCHEDULED visit
+    await request(app!.getHttpServer())
+      .post(`/api/v1/visits/${IDS.visitScheduled}/check-out`)
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({ latitude: 19.0653, longitude: 72.8681 })
+      .expect(400);
+
+    // Cannot review a SCHEDULED visit
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${IDS.visitScheduled}/review`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .send({ verificationStatus: VisitVerificationStatus.VERIFIED })
+      .expect(400);
+
+    // Mobile check-in within geofence
+    const checkInRes = await request(app!.getHttpServer())
+      .post('/api/v1/visits/check-in')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({
+        customerId: IDS.custA,
+        latitude: 19.0654,
+        longitude: 72.8682,
+        summary: 'Arrived at main gate',
+      })
+      .expect(201);
+
+    const visitId = checkInRes.body.data.id as string;
+    expect(checkInRes.body.data.isWithinGeofence).toBe(true);
+    expect(checkInRes.body.data.distanceFromSiteM).toBeLessThan(150);
+
+    // Upload valid PNG evidence
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const uploadRes = await request(app!.getHttpServer())
+      .post(`/api/v1/visits/${visitId}/evidences`)
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({
+        fileName: 'site-proof.png',
+        mimeType: 'image/png',
+        contentBase64: tinyPngBase64,
+        caption: 'Site entrance proof',
+      })
+      .expect(201);
+
+    const evidenceId = uploadRes.body.data.id as string;
+
+    // TL1 can stream evidence file securely
+    const fileRes = await request(app!.getHttpServer())
+      .get(`/api/v1/visits/${visitId}/evidences/${evidenceId}/file`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .expect(200);
+    expect(fileRes.headers['content-type']).toContain('image/png');
+
+    // Cross-org Admin cannot access evidence file
+    await request(app!.getHttpServer())
+      .get(`/api/v1/visits/${visitId}/evidences/${evidenceId}/file`)
+      .set('Authorization', `Bearer ${orgBToken}`)
+      .expect(404);
+
+    // Mobile check-out
+    const checkOutRes = await request(app!.getHttpServer())
+      .post(`/api/v1/visits/${visitId}/check-out`)
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({ latitude: 19.0655, longitude: 72.8683, summary: 'Walkthrough complete' })
+      .expect(201);
+    expect(checkOutRes.body.data.status).toBe(VisitStatus.CHECKED_OUT);
+
+    // Flagging without reviewNotes rejected
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${visitId}/review`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .send({ verificationStatus: VisitVerificationStatus.FLAGGED })
+      .expect(400);
+
+    // Employee cannot review own visit
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${visitId}/review`)
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .send({ verificationStatus: VisitVerificationStatus.VERIFIED })
+      .expect(403);
+
+    // TL1 cannot review TL2's employee visit
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${IDS.visitEmp4}/review`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .send({ verificationStatus: VisitVerificationStatus.VERIFIED })
+      .expect(403);
+
+    // TL1 verifies own team's visit and audit log is created
+    const reviewRes = await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${visitId}/review`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .send({
+        verificationStatus: VisitVerificationStatus.VERIFIED,
+        reviewNotes: 'Geofence and photo evidence confirmed.',
+      })
+      .expect(200);
+
+    expect(reviewRes.body.data.verificationStatus).toBe(VisitVerificationStatus.VERIFIED);
+    expect(auditLogs.some((a) => a.action === 'visit.verified' && a.resourceId === visitId)).toBe(
+      true,
+    );
+  });
+});
