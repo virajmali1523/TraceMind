@@ -1,11 +1,22 @@
 # Dependencies
 node_modules/
 .pnpm-store/
+apps/ai/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.egg
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
 # Build artifacts & Caches
 dist/
 build/
 .next/
+.next-e2e/
 out/
 .turbo/
 *.tsbuildinfo
@@ -19,6 +30,8 @@ out/
 .env.*
 !.env.example
 .envrc
+*.local.json
+apps/api/prisma/.local/
 *.pem
 *.key
 *.crt
@@ -44,7 +57,11 @@ temp/
 # Testing & Coverage
 coverage/
 .nyc_output/
+.coverage
+.coverage.*
+htmlcov/
 playwright-report/
+playwright/.cache/
 test-results/
 blob-report/
 

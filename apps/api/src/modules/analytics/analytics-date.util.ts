@@ -204,6 +204,169 @@ export function resolveAnalyticsDateWindow(params: {
   };
 }
 
+function localWallClockToUtc(
+  dateKey: string,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): Date {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const naiveUtc = Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, hour, minute, 0, 0);
+  const pass1 = new Date(naiveUtc - getTimezoneOffsetMs(new Date(naiveUtc), timeZone));
+  return new Date(naiveUtc - getTimezoneOffsetMs(pass1, timeZone));
+}
+
+export interface ResolvedBriefingPeriod {
+  briefingType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
+  timezone: string;
+  timezoneScope: 'ORGANIZATION' | 'PLATFORM_UTC';
+  startDateKey: string;
+  endDateKey: string;
+  prevStartDateKey: string;
+  prevEndDateKey: string;
+  startUtc: Date;
+  endUtc: Date;
+  isPartialPeriod: boolean;
+  dayCount: number;
+}
+
+export function resolveBriefingPeriodWindow(params: {
+  briefingType: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
+  startDate?: string;
+  endDate?: string;
+  timezone: string;
+  timezoneScope: 'ORGANIZATION' | 'PLATFORM_UTC';
+  now?: Date;
+}): ResolvedBriefingPeriod {
+  const tz = sanitizeTimezone(params.timezone);
+  const now = params.now ?? new Date();
+  const todayKey = formatDateKeyInTimezone(now, tz);
+
+  let startDateKey = todayKey;
+  let endDateKey = todayKey;
+
+  switch (params.briefingType) {
+    case 'DAILY': {
+      const yesterday = addDaysToKey(todayKey, -1);
+      startDateKey = yesterday;
+      endDateKey = yesterday;
+      break;
+    }
+    case 'WEEKLY': {
+      const [y, m, d] = todayKey.split('-').map(Number);
+      const dow = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).getUTCDay();
+      const isoDay = dow === 0 ? 7 : dow;
+      const currentWeekMonday = addDaysToKey(todayKey, -(isoDay - 1));
+      startDateKey = addDaysToKey(currentWeekMonday, -7);
+      endDateKey = addDaysToKey(currentWeekMonday, -1);
+      break;
+    }
+    case 'MONTHLY': {
+      const [y, m] = todayKey.split('-').map(Number);
+      const firstOfThisMonth = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, 1));
+      const lastOfPrevMonth = new Date(firstOfThisMonth.getTime() - 24 * 3600 * 1000);
+      endDateKey = lastOfPrevMonth.toISOString().slice(0, 10);
+      startDateKey = `${endDateKey.slice(0, 7)}-01`;
+      break;
+    }
+    case 'CUSTOM': {
+      if (!params.startDate || !params.endDate) {
+        throw new BadRequestException(
+          'Both startDate and endDate are required for CUSTOM operational briefings',
+        );
+      }
+      startDateKey = params.startDate.slice(0, 10);
+      endDateKey = params.endDate.slice(0, 10);
+      if (startDateKey > endDateKey) {
+        throw new BadRequestException('startDate cannot be after endDate');
+      }
+      break;
+    }
+  }
+
+  let dayCount = 0;
+  let cursor = startDateKey;
+  while (cursor <= endDateKey && dayCount < 367) {
+    dayCount += 1;
+    cursor = addDaysToKey(cursor, 1);
+  }
+  if (dayCount > 366 || cursor <= endDateKey) {
+    throw new BadRequestException('Briefing date range cannot exceed 366 days');
+  }
+
+  const prevEndDateKey = addDaysToKey(startDateKey, -1);
+  const prevStartDateKey = addDaysToKey(prevEndDateKey, -(dayCount - 1));
+
+  return {
+    briefingType: params.briefingType,
+    timezone: tz,
+    timezoneScope: params.timezoneScope,
+    startDateKey,
+    endDateKey,
+    prevStartDateKey,
+    prevEndDateKey,
+    startUtc: localBoundaryToUtc(startDateKey, tz, false),
+    endUtc: localBoundaryToUtc(endDateKey, tz, true),
+    isPartialPeriod: endDateKey >= todayKey,
+    dayCount,
+  };
+}
+
+export function computeNextBriefingRunAt(params: {
+  briefingType: 'DAILY' | 'WEEKLY' | 'MONTHLY';
+  timezone: string;
+  scheduledLocalTime: string;
+  scheduledWeekday?: number | null;
+  scheduledMonthDay?: number | null;
+  afterDate?: Date;
+}): Date {
+  const tz = sanitizeTimezone(params.timezone);
+  const after = params.afterDate ?? new Date();
+  const [hhStr, mmStr] = params.scheduledLocalTime.split(':');
+  const hour = Math.min(23, Math.max(0, Number(hhStr ?? 7) || 0));
+  const minute = Math.min(59, Math.max(0, Number(mmStr ?? 0) || 0));
+
+  const todayKey = formatDateKeyInTimezone(after, tz);
+
+  if (params.briefingType === 'DAILY') {
+    const todayCandidate = localWallClockToUtc(todayKey, hour, minute, tz);
+    if (todayCandidate.getTime() > after.getTime()) {
+      return todayCandidate;
+    }
+    return localWallClockToUtc(addDaysToKey(todayKey, 1), hour, minute, tz);
+  }
+
+  if (params.briefingType === 'WEEKLY') {
+    const targetIsoDay = Math.min(7, Math.max(1, params.scheduledWeekday ?? 1));
+    for (let offset = 0; offset <= 14; offset += 1) {
+      const candidateKey = addDaysToKey(todayKey, offset);
+      const [y, m, d] = candidateKey.split('-').map(Number);
+      const dow = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).getUTCDay();
+      const isoDay = dow === 0 ? 7 : dow;
+      if (isoDay !== targetIsoDay) continue;
+      const utcCandidate = localWallClockToUtc(candidateKey, hour, minute, tz);
+      if (utcCandidate.getTime() > after.getTime()) {
+        return utcCandidate;
+      }
+    }
+    return localWallClockToUtc(addDaysToKey(todayKey, 7), hour, minute, tz);
+  }
+
+  // MONTHLY (day 1..28)
+  const targetDay = Math.min(28, Math.max(1, params.scheduledMonthDay ?? 1));
+  const [baseY, baseM] = todayKey.split('-').map(Number);
+  for (let monthOffset = 0; monthOffset <= 3; monthOffset += 1) {
+    const probe = new Date(Date.UTC(baseY ?? 1970, (baseM ?? 1) - 1 + monthOffset, 1));
+    const ym = probe.toISOString().slice(0, 7);
+    const candidateKey = `${ym}-${String(targetDay).padStart(2, '0')}`;
+    const utcCandidate = localWallClockToUtc(candidateKey, hour, minute, tz);
+    if (utcCandidate.getTime() > after.getTime()) {
+      return utcCandidate;
+    }
+  }
+  return localWallClockToUtc(addDaysToKey(todayKey, 28), hour, minute, tz);
+}
+
 export function buildKpiComparison(
   current: number,
   previous: number | null,

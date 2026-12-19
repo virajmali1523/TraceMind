@@ -173,6 +173,7 @@ export default function PlatformOrganizationsPage() {
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          aria-label="Search organizations"
           placeholder="Search organizations..."
           className="pl-9"
         />

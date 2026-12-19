@@ -1,0 +1,116 @@
+name: TraceMind CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: tracemind-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-and-hygiene:
+    name: Secret & Config Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify no tracked env secrets or live Gemini credentials
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\..+)?$' | grep -v '\.env\.example$'; then
+            echo "Tracked .env file detected"
+            exit 1
+          fi
+          if git grep -nE 'AIza[0-9A-Za-z_-]{30,}|AQ\.Ab8[0-9A-Za-z_-]{20,}' -- ':!.github/workflows/ci.yml'; then
+            echo "Potential hardcoded Gemini credential detected"
+            exit 1
+          fi
+
+  python-ai:
+    name: Python AI Service (Ruff + Pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r apps/ai/requirements-lock.txt
+          pip install -e apps/ai
+      - name: Lint with Ruff
+        run: ruff check apps/ai
+      - name: Run Pytest suite (mocked Gemini & offline safety)
+        env:
+          AI_ENABLED: 'false'
+          AI_ENV: test
+          AI_INTERNAL_SERVICE_TOKEN: ci-internal-service-token-minimum-32chars
+        run: pytest apps/ai/tests -q
+
+  node-backend-and-web:
+    name: Monorepo Typecheck, Lint, Build & Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: tracemind
+          POSTGRES_PASSWORD: tracemind_dev_password
+          POSTGRES_DB: tracemind_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tracemind -d tracemind_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://tracemind:tracemind_dev_password@localhost:5432/tracemind_db?schema=public
+      JWT_ACCESS_SECRET: ci-access-secret-minimum-32-chars-long
+      JWT_REFRESH_SECRET: ci-refresh-secret-minimum-32-chars-long
+      AI_INTERNAL_SERVICE_TOKEN: ci-internal-service-token-minimum-32chars
+      AI_EXECUTION_CONTEXT_SECRET: ci-exec-context-secret-minimum-32-chars-long
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate Prisma client and deploy schema
+        run: |
+          pnpm --filter @tracemind/api db:generate
+          pnpm --filter @tracemind/api db:migrate:deploy
+      - name: Shared types check
+        run: pnpm --filter @tracemind/shared-types exec tsc --noEmit -p tsconfig.json
+      - name: API typecheck, lint & build
+        run: |
+          pnpm --filter @tracemind/api typecheck
+          pnpm --filter @tracemind/api lint
+          pnpm --filter @tracemind/api build
+      - name: API unit & E2E suites
+        run: |
+          pnpm --filter @tracemind/api test
+          pnpm --filter @tracemind/api test:e2e
+      - name: Web typecheck, lint & production build
+        run: |
+          pnpm --filter @tracemind/web typecheck
+          pnpm --filter @tracemind/web lint
+          pnpm --filter @tracemind/web build
+      - name: Security audit check
+        run: pnpm audit --prod --audit-level=critical

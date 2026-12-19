@@ -6,8 +6,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 export default function ResetPasswordPage() {
   return (
     <AuthCardLayout
-      title="Set a new password"
-      subtitle="Enter your reset token and choose a strong password."
+      title="Create a new password"
+      subtitle="Verify your reset token and choose a new password for your account."
     >
       <React.Suspense fallback={<Skeleton className="h-48 w-full" />}>
         <ResetPasswordForm />

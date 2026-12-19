@@ -4,8 +4,8 @@ import { ForgotPasswordForm } from '@/features/auth/forgot-password-form';
 export default function ForgotPasswordPage() {
   return (
     <AuthCardLayout
-      title="Reset your password"
-      subtitle="Enter your work email address to initiate a password reset."
+      title="Forgot your password?"
+      subtitle="Enter your registered email address to request password reset instructions."
     >
       <ForgotPasswordForm />
     </AuthCardLayout>

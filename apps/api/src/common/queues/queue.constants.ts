@@ -5,6 +5,9 @@ export const TRACEMIND_QUEUES = {
   REPORT_GENERATION: 'report-generation',
   NOTIFICATION_DELIVERY: 'notification-delivery',
   AI_ANALYSIS: 'ai-analysis',
+  BRIEFING_GENERATION: 'briefing-generation',
+  ANOMALY_DETECTION: 'anomaly-detection',
+  RECOMMENDATION_GENERATION: 'recommendation-generation',
 } as const;
 
 export const DEFAULT_JOB_OPTIONS = {

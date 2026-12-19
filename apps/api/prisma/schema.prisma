@@ -67,6 +67,180 @@ enum NotificationChannel {
   PUSH
 }
 
+enum AIMessageRole {
+  USER
+  ASSISTANT
+}
+
+enum AIMessageStatus {
+  PENDING
+  STREAMING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum AIBriefingType {
+  DAILY
+  WEEKLY
+  MONTHLY
+  CUSTOM
+}
+
+enum AIBriefingGenerationMode {
+  SCHEDULED
+  ON_DEMAND
+}
+
+enum AIBriefingScopeType {
+  PLATFORM
+  ORGANIZATION
+  TEAM
+}
+
+enum AIBriefingStatus {
+  QUEUED
+  GENERATING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum AnomalyCategory {
+  ATTENDANCE
+  VISITS
+  ASSIGNMENTS
+  WORKFORCE
+  CUSTOMERS
+}
+
+enum AnomalySeverity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum AnomalyStatus {
+  OPEN
+  ACKNOWLEDGED
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum AnomalyDetectionMethod {
+  DETERMINISTIC_RULE
+  STATISTICAL_BASELINE
+  HYBRID
+}
+
+enum AnomalyExplanationStatus {
+  NOT_REQUESTED
+  COMPLETED
+  SYSTEM_FALLBACK
+  FAILED
+}
+
+enum AnomalyRunTriggerType {
+  SCHEDULED
+  MANUAL
+}
+
+enum AnomalyRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum RecommendationCategory {
+  ATTENDANCE
+  VISITS
+  ASSIGNMENTS
+  CUSTOMERS
+  WORKFORCE
+}
+
+enum RecommendationPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum RecommendationStatus {
+  OPEN
+  ACKNOWLEDGED
+  IN_PROGRESS
+  IMPLEMENTED
+  DISMISSED
+  EXPIRED
+}
+
+enum RecommendationExplanationStatus {
+  NOT_REQUESTED
+  COMPLETED
+  SYSTEM_FALLBACK
+  FAILED
+}
+
+enum RecommendationRunTriggerType {
+  SCHEDULED
+  MANUAL
+  POST_ANOMALY
+}
+
+enum RecommendationRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum IntelligenceReportType {
+  EXECUTIVE_PERFORMANCE
+  ATTENDANCE
+  VISIT_PERFORMANCE
+  ASSIGNMENT_PERFORMANCE
+  WORKFORCE_OPERATIONS
+  CUSTOMER_ENGAGEMENT
+  ANOMALY_REVIEW
+  CUSTOM_INTELLIGENCE
+}
+
+enum IntelligenceReportFormat {
+  PDF
+  XLSX
+  CSV
+}
+
+enum IntelligenceReportStatus {
+  QUEUED
+  GENERATING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum AIUsageFeature {
+  CONVERSATION_STREAM
+  CONVERSATION_SYNC
+  BRIEFING_GENERATION
+  ANOMALY_EXPLANATION
+  RECOMMENDATION_ENHANCEMENT
+  REPORT_NARRATIVE
+  INTELLIGENCE_QUERY
+  SMOKE_TEST
+}
+
+enum AIUsageStatus {
+  SUCCEEDED
+  FAILED
+  FALLBACK
+  CACHE_REUSED
+  RATE_LIMITED
+  CIRCUIT_OPEN
+}
+
 // ==============================================================================
 // MULTI-TENANCY & RBAC
 // ==============================================================================
@@ -102,6 +276,17 @@ model Organization {
   notifications       Notification[]
   auditLogs           AuditLog[]
   refreshTokens       RefreshToken[]
+  aiConversations     AIConversation[]
+  aiBriefings             AIBriefing[]
+  aiBriefingSchedules     AIBriefingSchedule[]
+  anomalyRuleConfigs          AnomalyRuleConfiguration[]
+  operationalAnomalies        OperationalAnomaly[]
+  anomalyDetectionRuns        AnomalyDetectionRun[]
+  operationalRecommendations  OperationalRecommendation[]
+  recommendationRuns          RecommendationGenerationRun[]
+  intelligenceReports         IntelligenceReport[]
+  intelligenceReportSchedules IntelligenceReportSchedule[]
+  aiUsageRecords              AIUsageRecord[]
 
   @@index([slug])
   @@index([isActive, deletedAt])
@@ -188,6 +373,19 @@ model User {
   auditLogs           AuditLog[]
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+  aiConversations     AIConversation[]
+  requestedBriefings      AIBriefing[]
+  briefingSchedules       AIBriefingSchedule[]
+  employeeAnomalies       OperationalAnomaly[]      @relation("AnomalyEmployee")
+  reviewedAnomalies       OperationalAnomaly[]      @relation("AnomalyReviewer")
+  anomalyReviewEvents     AnomalyReviewEvent[]
+  updatedAnomalyRules     AnomalyRuleConfiguration[]
+  employeeRecommendations OperationalRecommendation[] @relation("RecEmployee")
+  reviewedRecommendations OperationalRecommendation[] @relation("RecReviewer")
+  recReviewEvents         RecommendationReviewEvent[]
+  requestedReports        IntelligenceReport[]
+  reportSchedules         IntelligenceReportSchedule[]
+  aiUsageRecords          AIUsageRecord[]
 
   @@index([organizationId, status, deletedAt])
   @@index([organizationId, roleId])
@@ -249,8 +447,14 @@ model Team {
 
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   leader         User?        @relation("TeamLeader", fields: [leaderId], references: [id], onDelete: SetNull)
-  members        TeamMember[]
-  assignments    Assignment[]
+  members            TeamMember[]
+  assignments        Assignment[]
+  aiBriefings        AIBriefing[]
+  aiBriefingSchedules AIBriefingSchedule[]
+  anomalies               OperationalAnomaly[]
+  recommendations         OperationalRecommendation[]
+  intelligenceReports     IntelligenceReport[]
+  reportSchedules         IntelligenceReportSchedule[]
 
   @@unique([organizationId, name])
   @@index([organizationId, deletedAt])
@@ -299,6 +503,8 @@ model Customer {
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignments    Assignment[]
   visits         Visit[]
+  anomalies       OperationalAnomaly[]
+  recommendations OperationalRecommendation[]
 
   @@index([organizationId, name])
   @@index([organizationId, deletedAt])
@@ -337,6 +543,8 @@ model Assignment {
 
   @@index([organizationId, status, dueAt])
   @@index([organizationId, assigneeId, status])
+  @@index([organizationId, teamId, status])
+  @@index([organizationId, deletedAt, createdAt])
   @@index([organizationId, deletedAt])
   @@map("assignments")
 }
@@ -378,6 +586,8 @@ model Visit {
   @@index([organizationId, agentId, checkedInAt])
   @@index([organizationId, verificationStatus])
   @@index([organizationId, status])
+  @@index([organizationId, deletedAt, createdAt])
+  @@index([organizationId, customerId])
   @@map("visits")
 }
 
@@ -478,20 +688,23 @@ model ActivityEvent {
 
 model Notification {
   id             String              @id @default(uuid()) @db.Uuid
-  organizationId String              @map("organization_id") @db.Uuid
+  organizationId String?             @map("organization_id") @db.Uuid
   userId         String              @map("user_id") @db.Uuid
   channel        NotificationChannel @default(IN_APP)
   title          String              @db.VarChar(160)
   body           String              @db.Text
   isRead         Boolean             @default(false) @map("is_read")
   readAt         DateTime?           @map("read_at")
+  dedupeKey      String?             @unique @map("dedupe_key") @db.VarChar(160)
+  actionUrl      String?             @map("action_url") @db.VarChar(255)
   metadata       Json?
   createdAt      DateTime            @default(now()) @map("created_at")
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, userId, isRead, createdAt])
+  @@index([userId, isRead, createdAt])
   @@map("notifications")
 }
 
@@ -514,5 +727,496 @@ model AuditLog {
   @@index([organizationId, createdAt])
   @@index([organizationId, action])
   @@index([actorId, createdAt])
+  @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ==============================================================================
+// ASK TRACEMIND CONVERSATIONAL AI
+// ==============================================================================
+
+model AIConversation {
+  id             String     @id @default(uuid()) @db.Uuid
+  ownerUserId    String     @map("owner_user_id") @db.Uuid
+  organizationId String?    @map("organization_id") @db.Uuid
+  title          String     @db.VarChar(160)
+  roleAtCreation SystemRole @map("role_at_creation")
+  scopeMetadata  Json?      @map("scope_metadata")
+  activeFilters  Json?      @map("active_filters")
+  summaryText    String?    @map("summary_text") @db.Text
+  lastMessageAt  DateTime   @default(now()) @map("last_message_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+  deletedAt      DateTime?  @map("deleted_at")
+
+  ownerUser      User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages       AIMessage[]
+
+  @@index([ownerUserId, deletedAt, lastMessageAt])
+  @@index([organizationId, ownerUserId, deletedAt])
+  @@map("ai_conversations")
+}
+
+model AIMessage {
+  id                String          @id @default(uuid()) @db.Uuid
+  conversationId    String          @map("conversation_id") @db.Uuid
+  role              AIMessageRole
+  status            AIMessageStatus @default(COMPLETED)
+  content           String          @db.Text
+  requestId         String?         @map("request_id") @db.VarChar(128)
+  idempotencyKey    String?         @map("idempotency_key") @db.VarChar(128)
+  appliedFilters    Json?           @map("applied_filters")
+  relevantDateRange Json?           @map("relevant_date_range")
+  dataSources       Json?           @map("data_sources")
+  structuredBlocks  Json?           @map("structured_blocks")
+  limitations       Json?
+  provider          String?         @db.VarChar(40)
+  model             String?         @db.VarChar(80)
+  promptTokens      Int?            @map("prompt_tokens")
+  completionTokens  Int?            @map("completion_tokens")
+  totalTokens       Int?            @map("total_tokens")
+  latencyMs         Int?            @map("latency_ms")
+  errorCode         String?         @map("error_code") @db.VarChar(64)
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  conversation      AIConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, idempotencyKey])
+  @@index([conversationId, createdAt])
+  @@index([status, updatedAt])
+  @@index([requestId])
+  @@map("ai_messages")
+}
+
+// ==============================================================================
+// AUTOMATED OPERATIONAL BRIEFINGS & SCHEDULES
+// ==============================================================================
+
+model AIBriefingSchedule {
+  id                 String              @id @default(uuid()) @db.Uuid
+  ownerUserId        String              @map("owner_user_id") @db.Uuid
+  organizationId     String?             @map("organization_id") @db.Uuid
+  teamId             String?             @map("team_id") @db.Uuid
+  scopeType          AIBriefingScopeType @map("scope_type")
+  briefingType       AIBriefingType      @map("briefing_type")
+  timezone           String              @default("UTC") @db.VarChar(80)
+  scheduledLocalTime String              @default("07:00") @map("scheduled_local_time") @db.VarChar(5)
+  scheduledWeekday   Int?                @map("scheduled_weekday")
+  scheduledMonthDay  Int?                @map("scheduled_month_day")
+  enabled            Boolean             @default(false)
+  nextRunAt          DateTime?           @map("next_run_at")
+  lastRunAt          DateTime?           @map("last_run_at")
+  lastStatus         AIBriefingStatus?   @map("last_status")
+  deletedAt          DateTime?           @map("deleted_at")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+
+  ownerUser          User                @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  organization       Organization?       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team               Team?               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  briefings          AIBriefing[]
+
+  @@index([enabled, nextRunAt, deletedAt])
+  @@index([ownerUserId, deletedAt])
+  @@index([organizationId, deletedAt])
+  @@map("ai_briefing_schedules")
+}
+
+model AIBriefing {
+  id                String                   @id @default(uuid()) @db.Uuid
+  briefingType      AIBriefingType           @map("briefing_type")
+  generationMode    AIBriefingGenerationMode @map("generation_mode")
+  scopeType         AIBriefingScopeType      @map("scope_type")
+  organizationId    String?                  @map("organization_id") @db.Uuid
+  teamId            String?                  @map("team_id") @db.Uuid
+  requestedByUserId String?                  @map("requested_by_user_id") @db.Uuid
+  scheduleId        String?                  @map("schedule_id") @db.Uuid
+  periodStart       DateTime                 @map("period_start")
+  periodEnd         DateTime                 @map("period_end")
+  periodStartKey    String                   @map("period_start_key") @db.VarChar(16)
+  periodEndKey      String                   @map("period_end_key") @db.VarChar(16)
+  isPartialPeriod   Boolean                  @default(false) @map("is_partial_period")
+  timezone          String                   @db.VarChar(80)
+  cacheKey          String                   @map("cache_key") @db.VarChar(255)
+  schedulePeriodKey String?                  @unique @map("schedule_period_key") @db.VarChar(160)
+  title             String                   @db.VarChar(200)
+  executiveSummary  String?                  @map("executive_summary") @db.Text
+  structuredContent Json?                    @map("structured_content")
+  metricSnapshot    Json?                    @map("metric_snapshot")
+  dataSources       Json?                    @map("data_sources")
+  limitations       Json?
+  generationStatus  AIBriefingStatus         @default(QUEUED) @map("generation_status")
+  isSystemFallback  Boolean                  @default(false) @map("is_system_fallback")
+  jobId             String?                  @map("job_id") @db.VarChar(128)
+  provider          String?                  @db.VarChar(40)
+  model             String?                  @db.VarChar(80)
+  tokenUsage        Json?                    @map("token_usage")
+  latencyMs         Int?                     @map("latency_ms")
+  errorCode         String?                  @map("error_code") @db.VarChar(64)
+  errorMessage      String?                  @map("error_message") @db.Text
+  generatedAt       DateTime?                @map("generated_at")
+  deletedAt         DateTime?                @map("deleted_at")
+  createdAt         DateTime                 @default(now()) @map("created_at")
+  updatedAt         DateTime                 @updatedAt @map("updated_at")
+
+  organization      Organization?            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team              Team?                    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  requestedByUser   User?                    @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  schedule          AIBriefingSchedule?      @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, scopeType, briefingType, deletedAt, createdAt])
+  @@index([requestedByUserId, deletedAt, createdAt])
+  @@index([teamId, deletedAt, createdAt])
+  @@index([cacheKey, generationStatus, deletedAt])
+  @@index([generationStatus, createdAt])
+  @@index([scheduleId, periodStartKey, periodEndKey])
+  @@map("ai_briefings")
+}
+
+// ==============================================================================
+// INTELLIGENT OPERATIONAL ANOMALY DETECTION ENGINE
+// ==============================================================================
+
+model AnomalyRuleConfiguration {
+  id                     String          @id @default(uuid()) @db.Uuid
+  organizationId         String          @map("organization_id") @db.Uuid
+  ruleCode               String          @map("rule_code") @db.VarChar(80)
+  category               AnomalyCategory
+  enabled                Boolean         @default(true)
+  thresholdConfiguration Json            @map("threshold_configuration")
+  observationWindowDays  Int             @default(14) @map("observation_window_days")
+  minimumSampleSize      Int             @default(3) @map("minimum_sample_size")
+  version                Int             @default(1)
+  updatedByUserId        String?         @map("updated_by_user_id") @db.Uuid
+  createdAt              DateTime        @default(now()) @map("created_at")
+  updatedAt              DateTime        @updatedAt @map("updated_at")
+
+  organization           Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  updatedByUser          User?           @relation(fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, ruleCode])
+  @@index([organizationId, category, enabled])
+  @@map("anomaly_rule_configurations")
+}
+
+model OperationalAnomaly {
+  id                String                   @id @default(uuid()) @db.Uuid
+  organizationId    String                   @map("organization_id") @db.Uuid
+  teamId            String?                  @map("team_id") @db.Uuid
+  employeeId        String?                  @map("employee_id") @db.Uuid
+  customerId        String?                  @map("customer_id") @db.Uuid
+  ruleCode          String                   @map("rule_code") @db.VarChar(80)
+  ruleVersion       Int                      @default(1) @map("rule_version")
+  category          AnomalyCategory
+  severity          AnomalySeverity
+  status            AnomalyStatus            @default(OPEN)
+  detectionMethod   AnomalyDetectionMethod   @map("detection_method")
+  title             String                   @db.VarChar(200)
+  summary           String                   @db.Text
+  observationStart  DateTime                 @map("observation_start")
+  observationEnd    DateTime                 @map("observation_end")
+  observedMetric    Json                     @map("observed_metric")
+  baselineMetric    Json?                    @map("baseline_metric")
+  evidence          Json
+  limitations       Json?
+  fingerprint       String                   @unique @db.VarChar(200)
+  evidenceHash      String?                  @map("evidence_hash") @db.VarChar(64)
+  occurrenceCount   Int                      @default(1) @map("occurrence_count")
+  firstDetectedAt   DateTime                 @default(now()) @map("first_detected_at")
+  lastDetectedAt    DateTime                 @default(now()) @map("last_detected_at")
+  aiExplanation     Json?                    @map("ai_explanation")
+  explanationStatus AnomalyExplanationStatus @default(NOT_REQUESTED) @map("explanation_status")
+  reviewedByUserId  String?                  @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt        DateTime?                @map("reviewed_at")
+  resolvedAt        DateTime?                @map("resolved_at")
+  createdAt         DateTime                 @default(now()) @map("created_at")
+  updatedAt         DateTime                 @updatedAt @map("updated_at")
+
+  organization      Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team              Team?                    @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  employee          User?                    @relation("AnomalyEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  customer          Customer?                @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  reviewedByUser    User?                    @relation("AnomalyReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewEvents      AnomalyReviewEvent[]
+  recommendations   OperationalRecommendation[]
+
+  @@index([organizationId, status, severity, lastDetectedAt])
+  @@index([organizationId, category, status])
+  @@index([organizationId, teamId, status])
+  @@index([organizationId, employeeId, ruleCode])
+  @@map("operational_anomalies")
+}
+
+model AnomalyReviewEvent {
+  id             String        @id @default(uuid()) @db.Uuid
+  anomalyId      String        @map("anomaly_id") @db.Uuid
+  actorUserId    String?       @map("actor_user_id") @db.Uuid
+  previousStatus AnomalyStatus @map("previous_status")
+  newStatus      AnomalyStatus @map("new_status")
+  reviewNotes    String?       @map("review_notes") @db.Text
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  anomaly        OperationalAnomaly @relation(fields: [anomalyId], references: [id], onDelete: Cascade)
+  actorUser      User?              @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([anomalyId, createdAt])
+  @@map("anomaly_review_events")
+}
+
+model AnomalyDetectionRun {
+  id                    String                @id @default(uuid()) @db.Uuid
+  organizationId        String?               @map("organization_id") @db.Uuid
+  triggerType           AnomalyRunTriggerType @map("trigger_type")
+  status                AnomalyRunStatus      @default(QUEUED)
+  startedAt             DateTime?             @map("started_at")
+  completedAt           DateTime?             @map("completed_at")
+  evaluatedRuleCount    Int                   @default(0) @map("evaluated_rule_count")
+  detectedCount         Int                   @default(0) @map("detected_count")
+  skippedCount          Int                   @default(0) @map("skipped_count")
+  insufficientDataCount Int                   @default(0) @map("insufficient_data_count")
+  failureMetadata       Json?                 @map("failure_metadata")
+  createdAt             DateTime              @default(now()) @map("created_at")
+  updatedAt             DateTime              @updatedAt @map("updated_at")
+
+  organization          Organization?         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("anomaly_detection_runs")
+}
+
+// ==============================================================================
+// SMART RECOMMENDATIONS & AI REPORT GENERATION
+// ==============================================================================
+
+model OperationalRecommendation {
+  id                   String                          @id @default(uuid()) @db.Uuid
+  organizationId       String                          @map("organization_id") @db.Uuid
+  teamId               String?                         @map("team_id") @db.Uuid
+  employeeId           String?                         @map("employee_id") @db.Uuid
+  customerId           String?                         @map("customer_id") @db.Uuid
+  sourceAnomalyId      String?                         @map("source_anomaly_id") @db.Uuid
+  ruleCode             String                          @map("rule_code") @db.VarChar(80)
+  ruleVersion          Int                             @default(1) @map("rule_version")
+  category             RecommendationCategory
+  priority             RecommendationPriority
+  status               RecommendationStatus            @default(OPEN)
+  title                String                          @db.VarChar(200)
+  summary              String                          @db.Text
+  suggestedActions     Json                            @map("suggested_actions")
+  evidence             Json
+  evidenceVersion      Int                             @default(1) @map("evidence_version")
+  evidenceHash         String?                         @map("evidence_hash") @db.VarChar(64)
+  limitations          Json?
+  reportingPeriodStart DateTime                        @map("reporting_period_start")
+  reportingPeriodEnd   DateTime                        @map("reporting_period_end")
+  aiExplanation        Json?                           @map("ai_explanation")
+  explanationStatus    RecommendationExplanationStatus @default(NOT_REQUESTED) @map("explanation_status")
+  fingerprint          String                          @unique @db.VarChar(200)
+  firstGeneratedAt     DateTime                        @default(now()) @map("first_generated_at")
+  lastEvaluatedAt      DateTime                        @default(now()) @map("last_evaluated_at")
+  expiresAt            DateTime                        @map("expires_at")
+  reviewedByUserId     String?                         @map("reviewed_by_user_id") @db.Uuid
+  reviewedAt           DateTime?                       @map("reviewed_at")
+  implementedAt        DateTime?                       @map("implemented_at")
+  createdAt            DateTime                        @default(now()) @map("created_at")
+  updatedAt            DateTime                        @updatedAt @map("updated_at")
+
+  organization         Organization                    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team                 Team?                           @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  employee             User?                           @relation("RecEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  customer             Customer?                       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  sourceAnomaly        OperationalAnomaly?             @relation(fields: [sourceAnomalyId], references: [id], onDelete: SetNull)
+  reviewedByUser       User?                           @relation("RecReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+  reviewEvents         RecommendationReviewEvent[]
+
+  @@index([organizationId, status, priority, lastEvaluatedAt])
+  @@index([organizationId, category, status])
+  @@index([organizationId, teamId, status])
+  @@index([sourceAnomalyId])
+  @@index([expiresAt, status])
+  @@map("operational_recommendations")
+}
+
+model RecommendationReviewEvent {
+  id               String               @id @default(uuid()) @db.Uuid
+  recommendationId String               @map("recommendation_id") @db.Uuid
+  actorUserId      String?              @map("actor_user_id") @db.Uuid
+  previousStatus   RecommendationStatus @map("previous_status")
+  newStatus        RecommendationStatus @map("new_status")
+  notes            String?              @db.Text
+  createdAt        DateTime             @default(now()) @map("created_at")
+
+  recommendation   OperationalRecommendation @relation(fields: [recommendationId], references: [id], onDelete: Cascade)
+  actorUser        User?                     @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([recommendationId, createdAt])
+  @@map("recommendation_review_events")
+}
+
+model RecommendationGenerationRun {
+  id              String                       @id @default(uuid()) @db.Uuid
+  organizationId  String?                      @map("organization_id") @db.Uuid
+  triggerType     RecommendationRunTriggerType @map("trigger_type")
+  status          RecommendationRunStatus      @default(QUEUED)
+  evaluatedCount  Int                          @default(0) @map("evaluated_count")
+  generatedCount  Int                          @default(0) @map("generated_count")
+  skippedCount    Int                          @default(0) @map("skipped_count")
+  expiredCount    Int                          @default(0) @map("expired_count")
+  startedAt       DateTime?                    @map("started_at")
+  completedAt     DateTime?                    @map("completed_at")
+  failureMetadata Json?                        @map("failure_metadata")
+  createdAt       DateTime                     @default(now()) @map("created_at")
+  updatedAt       DateTime                     @updatedAt @map("updated_at")
+
+  organization    Organization?                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("recommendation_generation_runs")
+}
+
+model IntelligenceReportSchedule {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  ownerUserId        String                   @map("owner_user_id") @db.Uuid
+  organizationId     String?                  @map("organization_id") @db.Uuid
+  teamId             String?                  @map("team_id") @db.Uuid
+  scopeType          AIBriefingScopeType      @map("scope_type")
+  reportType         IntelligenceReportType   @map("report_type")
+  frequency          AIBriefingType
+  formats            Json                     @default("[\"PDF\"]")
+  timezone           String                   @db.VarChar(80)
+  scheduledLocalTime String                   @default("08:00") @map("scheduled_local_time") @db.VarChar(10)
+  scheduledWeekday   Int?                     @map("scheduled_weekday")
+  scheduledMonthDay  Int?                     @map("scheduled_month_day")
+  enabled            Boolean                  @default(false)
+  nextRunAt          DateTime?                @map("next_run_at")
+  lastRunAt          DateTime?                @map("last_run_at")
+  lastStatus         IntelligenceReportStatus? @map("last_status")
+  deletedAt          DateTime?                @map("deleted_at")
+  createdAt          DateTime                 @default(now()) @map("created_at")
+  updatedAt          DateTime                 @updatedAt @map("updated_at")
+
+  ownerUser          User                     @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  organization       Organization?            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team               Team?                    @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  reports            IntelligenceReport[]
+
+  @@index([enabled, nextRunAt, deletedAt])
+  @@index([ownerUserId, deletedAt])
+  @@index([organizationId, deletedAt])
+  @@map("intelligence_report_schedules")
+}
+
+model IntelligenceReport {
+  id                String                    @id @default(uuid()) @db.Uuid
+  reportType        IntelligenceReportType    @map("report_type")
+  generationMode    AIBriefingGenerationMode  @map("generation_mode")
+  scopeType         AIBriefingScopeType       @map("scope_type")
+  cadence           AIBriefingType            @default(CUSTOM)
+  organizationId    String?                   @map("organization_id") @db.Uuid
+  teamId            String?                   @map("team_id") @db.Uuid
+  requestedByUserId String?                   @map("requested_by_user_id") @db.Uuid
+  scheduleId        String?                   @map("schedule_id") @db.Uuid
+  title             String                    @db.VarChar(200)
+  periodStart       DateTime                  @map("period_start")
+  periodEnd         DateTime                  @map("period_end")
+  periodStartKey    String                    @map("period_start_key") @db.VarChar(16)
+  periodEndKey      String                    @map("period_end_key") @db.VarChar(16)
+  isPartialPeriod   Boolean                   @default(false) @map("is_partial_period")
+  timezone          String                    @db.VarChar(80)
+  filters           Json?
+  cacheKey          String                    @map("cache_key") @db.VarChar(255)
+  schedulePeriodKey String?                   @unique @map("schedule_period_key") @db.VarChar(160)
+  reportSnapshot    Json?                     @map("report_snapshot")
+  narrativeContent  Json?                     @map("narrative_content")
+  dataSources       Json?                     @map("data_sources")
+  limitations       Json?
+  generationStatus  IntelligenceReportStatus  @default(QUEUED) @map("generation_status")
+  isSystemFallback  Boolean                   @default(false) @map("is_system_fallback")
+  jobId             String?                   @map("job_id") @db.VarChar(128)
+  provider          String?                   @db.VarChar(40)
+  model             String?                   @db.VarChar(80)
+  tokenUsage        Json?                     @map("token_usage")
+  latencyMs         Int?                      @map("latency_ms")
+  errorCode         String?                   @map("error_code") @db.VarChar(64)
+  errorMessage      String?                   @map("error_message") @db.Text
+  generatedAt       DateTime?                 @map("generated_at")
+  expiresAt         DateTime?                 @map("expires_at")
+  deletedAt         DateTime?                 @map("deleted_at")
+  createdAt         DateTime                  @default(now()) @map("created_at")
+  updatedAt         DateTime                  @updatedAt @map("updated_at")
+
+  organization      Organization?             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  team              Team?                     @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  requestedByUser   User?                     @relation(fields: [requestedByUserId], references: [id], onDelete: SetNull)
+  schedule          IntelligenceReportSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  files             IntelligenceReportFile[]
+
+  @@index([organizationId, reportType, deletedAt, createdAt])
+  @@index([requestedByUserId, deletedAt, createdAt])
+  @@index([teamId, deletedAt, createdAt])
+  @@index([cacheKey, generationStatus, deletedAt])
+  @@index([generationStatus, deletedAt, createdAt])
+  @@index([expiresAt, deletedAt])
+  @@map("intelligence_reports")
+}
+
+model IntelligenceReportFile {
+  id               String                   @id @default(uuid()) @db.Uuid
+  reportId         String                   @map("report_id") @db.Uuid
+  format           IntelligenceReportFormat
+  storageKey       String                   @map("storage_key") @db.VarChar(320)
+  fileName         String                   @map("file_name") @db.VarChar(180)
+  mimeType         String                   @map("mime_type") @db.VarChar(120)
+  fileSizeBytes    Int                      @default(0) @map("file_size_bytes")
+  checksum         String                   @db.VarChar(64)
+  generationStatus IntelligenceReportStatus @default(QUEUED) @map("generation_status")
+  errorMessage     String?                  @map("error_message") @db.Text
+  expiresAt        DateTime?                @map("expires_at")
+  createdAt        DateTime                 @default(now()) @map("created_at")
+  updatedAt        DateTime                 @updatedAt @map("updated_at")
+
+  report           IntelligenceReport       @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, format])
+  @@index([expiresAt])
+  @@map("intelligence_report_files")
+}
+
+// ==============================================================================
+// CENTRALIZED AI USAGE TELEMETRY & QUOTA AUDIT LOG
+// ==============================================================================
+
+model AIUsageRecord {
+  id               String         @id @default(uuid()) @db.Uuid
+  organizationId   String?        @map("organization_id") @db.Uuid
+  userId           String?        @map("user_id") @db.Uuid
+  requestId        String         @map("request_id") @db.VarChar(128)
+  feature          AIUsageFeature
+  provider         String         @db.VarChar(40)
+  model            String?        @db.VarChar(100)
+  status           AIUsageStatus
+  inputTokens      Int?           @map("input_tokens")
+  outputTokens     Int?           @map("output_tokens")
+  totalTokens      Int?           @map("total_tokens")
+  estimatedCostUsd Float?         @map("estimated_cost_usd")
+  latencyMs        Int            @default(0) @map("latency_ms")
+  retryCount       Int            @default(0) @map("retry_count")
+  cacheReused      Boolean        @default(false) @map("cache_reused")
+  isFallback       Boolean        @default(false) @map("is_fallback")
+  errorCode        String?        @map("error_code") @db.VarChar(64)
+  createdAt        DateTime       @default(now()) @map("created_at")
+
+  organization     Organization?  @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  user             User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([userId, createdAt])
+  @@index([feature, createdAt])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("ai_usage_records")
 }

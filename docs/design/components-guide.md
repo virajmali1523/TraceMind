@@ -1,0 +1,104 @@
+# TraceMind — Design System & Shared Components Guide
+
+This guide documents the TraceMind frontend design tokens, accessible typography, semantic color system, number formatting utilities, and reusable UI primitives established in **Phase 2C.3.1**.
+
+---
+
+## 1. Typography Foundation
+
+Loaded via `next/font/google` in [apps/web/src/app/layout.tsx](../../apps/web/src/app/layout.tsx) and bound to CSS variables on `<html>`:
+
+| Role | Font Family | Weights | CSS Variable | Utility Class / Usage |
+| :--- | :--- | :--- | :--- | :--- |
+| Primary UI & Headings | **Inter** | `400`, `500`, `600`, `700` | `--font-inter` | `--font-sans` (`font-sans`, body text, headings, KPI numerals with `tabular-nums`) |
+| Technical / Code / IDs | **JetBrains Mono** | `400`, `500`, `600` | `--font-jetbrains-mono` | `--font-mono` (`font-mono`, employee/rule codes, request IDs, timestamps, coordinates) |
+
+Use `tabular-nums` on KPI counters, table numeric columns, and durations while keeping **Inter** as the typeface for business readability. Reserve **JetBrains Mono** (`font-mono`) strictly for technical identifiers, codes, coordinates, and hashes.
+
+---
+
+## 2. Design Tokens & Color Contrast (`WCAG 2.2 AA`)
+
+Defined in [apps/web/src/app/globals.css](../../apps/web/src/app/globals.css) and mapped into Tailwind v4 `@theme inline`.
+
+### Brand & Neutral Tokens
+
+| CSS Variable | Tailwind Token | Hex / Value | Usage |
+| :--- | :--- | :--- | :--- |
+| `--tm-primary` | `primary` | `#98272a` | Deep Crimson brand accent, primary CTAs, active navigation |
+| `--tm-primary-hover` | `primary-hover` | `#7a1e21` | Hover/pressed state for primary buttons & selected text on tint |
+| `--tm-primary-tint` | `primary-tint` | `#fbeaea` | Selected row backgrounds, subtle crimson callout tint |
+| `--tm-primary-foreground` | `primary-foreground` | `#ffffff` | Foreground text/icons on primary fill (`7.1:1` on `#98272a`) |
+| `--tm-secondary` | `secondary` | `#334155` | Distinct Deep Slate secondary buttons, secondary chart series |
+| `--tm-secondary-hover` | `secondary-hover` | `#1e293b` | Hover state for Deep Slate secondary controls |
+| `--tm-ring` | `ring` | `#98272a` | Keyboard `focus-visible` outlines |
+| `--tm-background` | `background` | `#f8f9fa` | App canvas and page background |
+| `--tm-surface` | `surface` | `#ffffff` | Cards, panels, modals, drawers, popovers |
+| `--tm-surface-subtle` | `surface-subtle` | `#f1f3f5` | Table headers, disabled backgrounds, secondary surfaces |
+| `--tm-border` | `border` | `#e2e6ea` | Hairline card/table dividers |
+| `--tm-border-strong` | `border-strong` | `#d0d6dc` | Input outlines, interactive borders |
+| `--tm-text` | `foreground` | `#1e242b` | Primary body copy and headings (`15.6:1` on `#ffffff`) |
+| `--tm-muted` | `muted` | `#5c6773` | Captions, metadata, helper labels (`5.7:1` on `#ffffff`) |
+| `--tm-disabled` | `disabled` | `#94a3b8` | Disabled iconography and muted borders |
+
+### Accessible Semantic Tokens
+
+Visualization/fill tokens (`--tm-success`, `--tm-warning-viz`, `--tm-danger`, `--tm-info`) remain tuned for charts and solid fills, while `-text` tokens paired with `-tint` surfaces guarantee **WCAG 2.2 AA (>= 4.5:1)** legibility for badges, inline banners, and KPI deltas:
+
+| State | Fill / Chart Hex | Text Token & Hex | Tint Surface & Hex | Contrast (Text on Tint) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Success** | `#26966a` | `--tm-success-text` (`#166549`) | `--tm-success-tint` (`#ecfdf5`) | `>= 6.7:1` (`>= 7.0:1` on white) |
+| **Warning** | `#e8a23b` (`--tm-warning-viz`) | `--tm-warning-text` (`#92400e`) | `--tm-warning-tint` (`#fffbeb`) | `>= 6.9:1` (`>= 7.2:1` on white) |
+| **Danger** | `#d9534f` | `--tm-danger-text` (`#b42318`) | `--tm-danger-tint` (`#fef2f2`) | `>= 5.8:1` (`>= 6.4:1` on white) |
+| **Info** | `#2563eb` | `--tm-info-text` (`#1d4ed8`) | `--tm-info-tint` (`#eff6ff`) | `>= 6.1:1` (`>= 6.7:1` on white) |
+
+Automated WCAG luminance assertions live in [apps/web/src/lib/tokens.test.ts](../../apps/web/src/lib/tokens.test.ts).
+
+---
+
+## 3. Formatting & Visualization Utilities
+
+### Number & Duration Formatting (`@/lib/format`)
+
+Source: [apps/web/src/lib/format.ts](../../apps/web/src/lib/format.ts)
+
+- `formatCount(value, fallback = '—')`: Locale-formatted integers (`13346` -> `"13,346"`), safe null/NaN fallback (`"—"`).
+- `formatDecimal(value, digits = 1, fallback = '—')`: Fixed decimal formatting (`93.64` -> `"93.6"`).
+- `formatPercentage(value, digits = 1, fallback = '—')`: Formats percentage points (`93.6` -> `"93.6%"`).
+- `formatDuration(minutes, fallback = '—')`: Converts minutes (`145` -> `"2h 25m"`, `45` -> `"45m"`).
+- `formatCompactNumber(value, fallback = '—')`: Compact display for dense spaces (`13346` -> `"13.3K"`).
+
+### Shared Chart Theme (`@/features/analytics/charts-theme`)
+
+Source: [apps/web/src/features/analytics/charts-theme.ts](../../apps/web/src/features/analytics/charts-theme.ts)
+
+Always import `CHART_COLORS`, `CHART_AXIS_TICK`, `CHART_AXIS_TICK_COMPACT`, `CHART_GRID_PROPS`, and `TOOLTIP_STYLE` for Recharts views instead of duplicating inline `#E2E6EA`, `#5C6773`, or `#98272A` literals.
+
+---
+
+## 4. Shared UI Primitives (`@/components/ui/*`)
+
+| Component | File | Key Props & Capabilities |
+| :--- | :--- | :--- |
+| **`Button`** | [button.tsx](../../apps/web/src/components/ui/button.tsx) | Variants: `primary`, `secondary` (`#334155`), `outline`, `ghost`, `danger`, `destructive`, `success`, `link`. Sizes: `sm`, `md`, `lg`, `icon`, `icon-sm`. Supports `isLoading` + accessible `focus-visible:ring-ring`. |
+| **`Badge`** | [badge.tsx](../../apps/web/src/components/ui/badge.tsx) | Variants: `default`, `secondary`, `success`, `warning`, `danger`, `info`, `neutral`, `outline`. Uses high-contrast `-text` and `-tint` pairs. |
+| **`StatusBadge`** | [status-badge.tsx](../../apps/web/src/components/ui/status-badge.tsx) | Maps domain operational enums (`ACTIVE`, `SUSPENDED`, `PRESENT`, `LATE`, `ABSENT`, `HALF_DAY`, `PENDING`, `ASSIGNED`, `IN_PROGRESS`, `COMPLETED`, `VERIFIED`, `FLAGGED`, `REJECTED`, `OPEN`, `RESOLVED`, `DISMISSED`, etc.) to `Badge` variants with Title Case labels. |
+| **`Input`** | [input.tsx](../../apps/web/src/components/ui/input.tsx) | Supports `error?: boolean`, sets `aria-invalid`, handles disabled/readonly surfaces, consistent focus ring (`ring-ring` / `ring-danger`). |
+| **`PasswordInput`** | [password-input.tsx](../../apps/web/src/components/ui/password-input.tsx) | Built on `Input` with accessible Show/Hide password toggle button (`aria-label`, `aria-pressed`). |
+| **`Select`** | [select.tsx](../../apps/web/src/components/ui/select.tsx) | Accessible custom `combobox`/`listbox` dropdown accepting `options: SelectOption[]`, `label`, `error`, `hint`, `loading`, `emptyLabel`, full keyboard navigation (`ArrowUp`, `ArrowDown`, `Home`, `End`, `Enter`, `Escape`, `Tab`), and non-truncating multiline dropdown options. |
+| **`Label`** | [label.tsx](../../apps/web/src/components/ui/label.tsx) | Consistent uppercase label styling with optional `required?: boolean` indicator (`*`). |
+| **`Card`** | [card.tsx](../../apps/web/src/components/ui/card.tsx) | Includes `min-w-0` by default to prevent flex/grid overflow on mobile viewports (`390px`). |
+| **`DataTable`** | [data-table.tsx](../../apps/web/src/components/ui/data-table.tsx) | Semantic `<th scope="col">`, column `align` (`left`/`right`/`center` with `tabular-nums`), optional `onRowClick` (safely ignoring interactive child elements), and optional `pagination` footer. |
+| **`Modal`** | [dialog.tsx](../../apps/web/src/components/ui/dialog.tsx) | Neutral slate backdrop (`bg-foreground/45`), `document.body.style.overflow` scroll lock, focus trap + `Escape` handling, `max-h-[90vh]` scroll container, `sm:max-w-lg` drawer width. |
+| **`States`** | [states.tsx](../../apps/web/src/components/ui/states.tsx) | `EmptyState`, `ErrorState`, `InlineErrorBanner` (`role="alert"`), `PageSkeleton`, and `TableSkeleton`. |
+| **`ToastProvider`** | [toast.tsx](../../apps/web/src/components/ui/toast.tsx) | Positioned `top-right` (`top-20 right-4`) to avoid overlapping bottom-right table actions; supports `success`, `error`, `warning`, `info` tones; `32x32` dismiss button; extended `7000ms` retention for errors. |
+
+---
+
+## 5. Deprecated Patterns (Do Not Introduce in New Screens)
+
+- Inline hex colors in Recharts components (`#E2E6EA`, `#5C6773`, `#98272A`) — import `@/features/analytics/charts-theme`.
+- Raw text colors `.text-warning` (`#d97706`) or `.text-success` (`#26966a`) for small text on white/tints — use `.text-warning-text` and `.text-success-text`.
+- Unformatted raw KPI integers (`{count}`) — use `formatCount`, `formatDecimal`, or `formatPercentage` paired with `tabular-nums`.
+- Unlabelled search or date inputs — always associate `<Label htmlFor="...">` or pass explicit `aria-label`.
+- `bg-primary/40` modal overlays — always use `<Modal>` (neutral slate scrim `bg-foreground/45`).

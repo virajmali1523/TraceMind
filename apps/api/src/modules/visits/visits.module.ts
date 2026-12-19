@@ -108,8 +108,10 @@ export class VisitsController {
     @Res() res: Response,
   ) {
     const file = await this.visitsService.getEvidenceFile(actor, visitId, evidenceId);
+    const safeName = file.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
     res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${file.fileName}"`);
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(file.buffer);
   }
 

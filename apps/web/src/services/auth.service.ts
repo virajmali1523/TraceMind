@@ -7,6 +7,8 @@ import {
 } from '@tracemind/validation';
 import { apiRequest, setAccessToken } from '@/lib/api-client';
 
+let inFlightSessionRefresh: Promise<AuthSessionResponse | null> | null = null;
+
 export const authService = {
   async login(input: LoginInput): Promise<AuthSessionResponse> {
     const session = await apiRequest<AuthSessionResponse>('/auth/login', {
@@ -29,18 +31,30 @@ export const authService = {
   },
 
   async refreshSession(): Promise<AuthSessionResponse | null> {
-    try {
-      const session = await apiRequest<AuthSessionResponse>('/auth/refresh', {
-        method: 'POST',
-        body: JSON.stringify({}),
-        skipAuthRefresh: true,
-      });
-      setAccessToken(session.tokens.accessToken);
-      return session;
-    } catch {
-      setAccessToken(null);
-      return null;
+    if (inFlightSessionRefresh) {
+      return inFlightSessionRefresh;
     }
+
+    inFlightSessionRefresh = (async () => {
+      try {
+        const session = await apiRequest<AuthSessionResponse>('/auth/refresh', {
+          method: 'POST',
+          body: JSON.stringify({}),
+          skipAuthRefresh: true,
+        });
+        setAccessToken(session.tokens.accessToken);
+        return session;
+      } catch {
+        setAccessToken(null);
+        return null;
+      } finally {
+        setTimeout(() => {
+          inFlightSessionRefresh = null;
+        }, 50);
+      }
+    })();
+
+    return inFlightSessionRefresh;
   },
 
   async getMe(): Promise<AuthenticatedUser> {

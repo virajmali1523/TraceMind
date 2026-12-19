@@ -415,6 +415,7 @@ export default function VisitsPage() {
               setPage(1);
               setSearch(e.target.value);
             }}
+            aria-label="Search visits by customer or employee"
             placeholder="Search customer or employee..."
             className="pl-9"
           />

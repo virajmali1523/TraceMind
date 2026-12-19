@@ -93,6 +93,7 @@ export default function PlatformUsersPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search users across all organizations"
             placeholder="Search across all organizations..."
             className="pl-9"
           />

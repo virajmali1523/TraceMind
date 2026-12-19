@@ -1,19 +1,28 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
-export type LabelProps = React.LabelHTMLAttributes<HTMLLabelElement>;
+export interface LabelProps extends React.LabelHTMLAttributes<HTMLLabelElement> {
+  required?: boolean;
+}
 
 export const Label = React.forwardRef<HTMLLabelElement, LabelProps>(
-  ({ className, ...props }, ref) => {
+  ({ className, required, children, ...props }, ref) => {
     return (
       <label
         ref={ref}
         className={cn(
-          'text-xs font-semibold uppercase tracking-wide text-foreground/85',
+          'inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-foreground/85',
           className,
         )}
         {...props}
-      />
+      >
+        {children}
+        {required ? (
+          <span aria-hidden="true" className="text-danger-text">
+            *
+          </span>
+        ) : null}
+      </label>
     );
   },
 );

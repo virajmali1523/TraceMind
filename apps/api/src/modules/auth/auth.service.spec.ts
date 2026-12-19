@@ -12,6 +12,8 @@ describe('AuthService', () => {
   let prisma: {
     user: { findUnique: jest.Mock; update: jest.Mock };
     refreshToken: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    passwordResetToken: { findUnique: jest.Mock; create: jest.Mock; update: jest.Mock };
+    $transaction: jest.Mock;
   };
   let jwtService: { signAsync: jest.Mock };
   let configService: { get: jest.Mock };
@@ -29,7 +31,13 @@ describe('AuthService', () => {
         update: jest.fn(),
         updateMany: jest.fn(),
       },
-    };
+      passwordResetToken: {
+        findUnique: jest.fn(),
+        create: jest.fn(),
+        update: jest.fn(),
+      },
+      $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
+    } as typeof prisma;
     jwtService = {
       signAsync: jest.fn().mockResolvedValue('signed-jwt-access-token'),
     };
@@ -285,5 +293,70 @@ describe('AuthService', () => {
       where: { familyId: 'family-abc', revokedAt: null },
       data: { revokedAt: expect.any(Date) },
     });
+  });
+
+  it('revokes all active refresh tokens on password reset and records audit trail', async () => {
+    (prisma.passwordResetToken as { findUnique: jest.Mock }).findUnique.mockResolvedValue({
+      id: 'prt-1',
+      userId: 'user-1',
+      usedAt: null,
+      expiresAt: new Date(Date.now() + 300_000),
+      user: { id: 'user-1', organizationId: 'org-1' },
+    });
+
+    const result = await authService.resetPassword({
+      token: 'valid-reset-token-abc',
+      newPassword: 'NewStrongPassword#2026',
+    });
+
+    expect(result).toEqual({ reset: true });
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(auditService.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorId: 'user-1',
+        action: 'auth.password_reset_completed',
+      }),
+    );
+  });
+
+  it('revokes refresh token on logout and blocks refresh when organization is suspended', async () => {
+    await authService.logout('raw-refresh-token', {
+      id: 'user-1',
+      email: 'admin@apex.io',
+      firstName: 'Org',
+      lastName: 'Admin',
+      organizationId: 'org-1',
+      role: SystemRole.ORGANIZATION_ADMIN,
+      platform: 'web',
+      organization: null,
+      permissions: [],
+    });
+
+    expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { tokenHash: expect.any(String), revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+
+    prisma.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-susp',
+      userId: 'user-1',
+      familyId: 'family-susp',
+      deviceType: 'web',
+      revokedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+      user: {
+        status: 'ACTIVE',
+        deletedAt: null,
+        organization: { isActive: false, deletedAt: null },
+        role: { systemRole: SystemRole.ORGANIZATION_ADMIN, permissions: [] },
+      },
+    });
+
+    await expect(authService.refreshTokens('suspended-org-token')).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 });

@@ -242,6 +242,7 @@ export default function AssignmentsPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search assignment title or customer"
             placeholder="Search assignment title or customer..."
             className="pl-9"
           />

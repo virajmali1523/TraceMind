@@ -1,35 +1,54 @@
 'use client';
 
+import * as React from 'react';
 import { usePathname } from 'next/navigation';
-import { ROUTE_TITLES } from '@/lib/navigation';
+import {
+  getBreadcrumbsForRoute,
+  type BreadcrumbSegment,
+} from '@/lib/navigation';
+import { useAuth } from '@/providers/auth-provider';
 
-export interface BreadcrumbSegment {
-  label: string;
-  href: string;
-  isCurrent: boolean;
+export type { BreadcrumbSegment };
+
+export function useLocationHash(): string {
+  const pathname = usePathname();
+  const [hash, setHash] = React.useState('');
+
+  React.useEffect(() => {
+    const syncHash = () => {
+      setHash(window.location.hash || '');
+    };
+    const onCustomHash = (event: Event) => {
+      const custom = event as CustomEvent<{ hash?: string }>;
+      if (typeof custom.detail?.hash === 'string') {
+        setHash(custom.detail.hash);
+      } else {
+        syncHash();
+      }
+    };
+    syncHash();
+    const raf = window.requestAnimationFrame(syncHash);
+    window.addEventListener('hashchange', syncHash);
+    window.addEventListener('popstate', syncHash);
+    window.addEventListener('tm:hashchange', onCustomHash);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('hashchange', syncHash);
+      window.removeEventListener('popstate', syncHash);
+      window.removeEventListener('tm:hashchange', onCustomHash);
+    };
+  }, [pathname]);
+
+  return hash;
 }
 
 export function useBreadcrumbs(): BreadcrumbSegment[] {
   const pathname = usePathname() || '/dashboard';
-  const parts = pathname.split('/').filter(Boolean);
+  const hash = useLocationHash();
+  const { user } = useAuth();
 
-  if (parts.length === 0) {
-    return [{ label: 'Overview', href: '/dashboard', isCurrent: true }];
-  }
-
-  return parts.map((part, index) => {
-    const href = `/${parts.slice(0, index + 1).join('/')}`;
-    const mapped = ROUTE_TITLES[href];
-    const formatted =
-      mapped ??
-      part
-        .split('-')
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
-    return {
-      label: formatted,
-      href,
-      isCurrent: index === parts.length - 1,
-    };
-  });
+  return React.useMemo(
+    () => getBreadcrumbsForRoute(pathname, hash, user?.role),
+    [pathname, hash, user?.role],
+  );
 }

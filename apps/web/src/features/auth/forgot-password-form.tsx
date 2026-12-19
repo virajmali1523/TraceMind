@@ -8,12 +8,13 @@ import { forgotPasswordSchema, type ForgotPasswordInput } from '@tracemind/valid
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ApiClientError } from '@/lib/api-client';
 import { authService } from '@/services/auth.service';
+import { AuthAlert, formatAuthError } from './auth-feedback';
 
 export function ForgotPasswordForm() {
   const [submitted, setSubmitted] = React.useState(false);
   const [serverError, setServerError] = React.useState<string | null>(null);
+  const errorAlertRef = React.useRef<HTMLDivElement>(null);
 
   const {
     register,
@@ -24,31 +25,43 @@ export function ForgotPasswordForm() {
     defaultValues: { email: '' },
   });
 
+  React.useEffect(() => {
+    if (serverError) {
+      errorAlertRef.current?.focus();
+    }
+  }, [serverError]);
+
   const onSubmit = async (values: ForgotPasswordInput) => {
+    if (isSubmitting) return;
     setServerError(null);
     try {
       await authService.forgotPassword(values);
       setSubmitted(true);
     } catch (error) {
-      setServerError(
-        error instanceof ApiClientError ? error.message : 'Unable to process request',
-      );
+      setServerError(formatAuthError(error, 'Unable to process recovery request'));
     }
   };
 
   if (submitted) {
     return (
-      <div className="space-y-4">
-        <div className="rounded-lg border border-success/30 bg-success/10 p-4 text-sm text-foreground">
-          If an active TraceMind account matches that email address, password reset
-          instructions have been generated.
+      <div className="space-y-5">
+        <AuthAlert tone="success">
+          If an account exists for this email address, password reset instructions will be sent.
+        </AuthAlert>
+        <div className="flex flex-col gap-2 pt-1 text-center">
+          <Link
+            href="/reset-password"
+            className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-border-strong bg-surface px-4 text-sm font-medium text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Have a reset token? Set new password
+          </Link>
+          <Link
+            href="/login"
+            className="inline-flex min-h-9 items-center justify-center rounded px-2 text-xs font-semibold text-primary transition-colors hover:text-primary-hover hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Return to sign in
+          </Link>
         </div>
-        <Link
-          href="/login"
-          className="block text-center text-sm font-semibold text-secondary hover:underline"
-        >
-          Return to sign in
-        </Link>
       </div>
     );
   }
@@ -56,27 +69,44 @@ export function ForgotPasswordForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
       {serverError ? (
-        <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">
+        <AuthAlert ref={errorAlertRef} tone="danger">
           {serverError}
-        </div>
+        </AuthAlert>
       ) : null}
 
       <div className="space-y-1.5">
-        <Label htmlFor="email">Work Email</Label>
-        <Input id="email" type="email" placeholder="elena@apexrealty.io" {...register('email')} />
-        {errors.email ? <p className="text-xs text-danger">{errors.email.message}</p> : null}
+        <Label htmlFor="email" required>
+          Work Email
+        </Label>
+        <Input
+          id="email"
+          type="email"
+          autoComplete="email"
+          placeholder="name@company.com"
+          error={Boolean(errors.email)}
+          aria-describedby={errors.email ? 'forgot-email-error' : undefined}
+          {...register('email')}
+        />
+        {errors.email ? (
+          <p id="forgot-email-error" className="text-xs font-medium text-danger-text">
+            {errors.email.message}
+          </p>
+        ) : null}
       </div>
 
-      <Button type="submit" className="w-full" isLoading={isSubmitting}>
+      <Button type="submit" className="w-full" disabled={isSubmitting} isLoading={isSubmitting}>
         Send Reset Instructions
       </Button>
 
-      <p className="pt-2 text-center text-xs text-muted">
+      <div className="border-t border-border pt-3 text-center text-xs text-muted">
         Remembered your password?{' '}
-        <Link href="/login" className="font-semibold text-secondary hover:underline">
+        <Link
+          href="/login"
+          className="inline-flex min-h-8 items-center rounded px-1 font-semibold text-primary transition-colors hover:text-primary-hover hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           Back to sign in
         </Link>
-      </p>
+      </div>
     </form>
   );
 }

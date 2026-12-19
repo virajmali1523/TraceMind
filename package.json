@@ -22,9 +22,16 @@
     "db:migrate": "pnpm --filter @tracemind/api db:migrate",
     "db:migrate:deploy": "pnpm --filter @tracemind/api db:migrate:deploy",
     "db:seed": "pnpm --filter @tracemind/api db:seed",
+    "db:seed:enterprise:dry-run": "pnpm --filter @tracemind/api db:seed:enterprise:dry-run",
+    "db:seed:enterprise": "pnpm --filter @tracemind/api db:seed:enterprise",
+    "db:seed:enterprise:verify": "pnpm --filter @tracemind/api db:seed:enterprise:verify",
+    "db:seed:enterprise:cleanup": "pnpm --filter @tracemind/api db:seed:enterprise:cleanup",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
-    "docker:logs": "docker compose logs -f"
+    "docker:logs": "docker compose logs -f",
+    "ai:dev": "apps/ai/.venv/bin/uvicorn app.main:app --app-dir apps/ai --host 127.0.0.1 --port 8000 --reload",
+    "ai:test": "apps/ai/.venv/bin/pytest apps/ai/tests",
+    "ai:lint": "apps/ai/.venv/bin/ruff check apps/ai"
   },
   "devDependencies": {
     "prettier": "^3.10.3",

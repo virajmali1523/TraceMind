@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { AuthenticatedUser } from '@tracemind/shared-types';
 import { LoginInput, RegisterOrganizationInput } from '@tracemind/validation';
 import { authService } from '@/services/auth.service';
@@ -18,6 +19,7 @@ interface AuthContextValue {
 const AuthContext = React.createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = React.useState<AuthenticatedUser | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
 
@@ -25,11 +27,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     try {
       const session = await authService.refreshSession();
+      if (!session?.user) {
+        queryClient.clear();
+      }
       setUser(session?.user ?? null);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [queryClient]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -37,6 +42,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .refreshSession()
       .then((session) => {
         if (!cancelled) {
+          if (!session?.user) {
+            queryClient.clear();
+          }
           setUser(session?.user ?? null);
         }
       })
@@ -48,24 +56,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [queryClient]);
 
   const login = React.useCallback(async (input: LoginInput) => {
+    queryClient.clear();
     const session = await authService.login(input);
     setUser(session.user);
     return session.user;
-  }, []);
+  }, [queryClient]);
 
   const registerOrganization = React.useCallback(async (input: RegisterOrganizationInput) => {
+    queryClient.clear();
     const session = await authService.registerOrganization(input);
     setUser(session.user);
     return session.user;
-  }, []);
+  }, [queryClient]);
 
   const logout = React.useCallback(async () => {
-    await authService.logout();
-    setUser(null);
-  }, []);
+    try {
+      await authService.logout();
+    } finally {
+      queryClient.clear();
+      setUser(null);
+    }
+  }, [queryClient]);
 
   const value = React.useMemo<AuthContextValue>(
     () => ({

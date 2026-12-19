@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { ErrorState, PageSkeleton } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { ApiClientError } from '@/lib/api-client';
+import { AIAdminPanel } from '@/features/intelligence/ai-admin-panel';
 import { useAuth } from '@/providers/auth-provider';
 import { type AuditLogRecord, operationsService } from '@/services/operations.service';
 
@@ -236,6 +237,8 @@ export default function SettingsPage() {
         </Card>
       ) : null}
 
+      <AIAdminPanel />
+
       <div className="space-y-4">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <h2 className="text-lg font-semibold text-primary">Audit Trail</h2>
@@ -244,6 +247,7 @@ export default function SettingsPage() {
             <Input
               value={auditSearch}
               onChange={(e) => setAuditSearch(e.target.value)}
+              aria-label="Filter audit actions"
               placeholder="Filter audit actions..."
               className="pl-9"
             />

@@ -304,6 +304,7 @@ export default function AttendancePage() {
               setPage(1);
               setSearch(e.target.value);
             }}
+            aria-label="Search attendance by employee name, code, or email"
             placeholder="Search employee name, code, or email..."
             className="pl-9"
           />

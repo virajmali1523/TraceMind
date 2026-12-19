@@ -1,7 +1,11 @@
 import {
+  AIGenerationResponse,
+  AIQueryRequest,
+  AIQueryResponse,
   AssignmentPriority,
   AssignmentStatus,
   AttendanceStatus,
+  IntelligenceStatusResponse,
   PaginatedResult,
   SystemRole,
   VisitStatus,
@@ -527,5 +531,20 @@ export const operationsService = {
     }
     const blob = await res.blob();
     return URL.createObjectURL(blob);
+  },
+  getIntelligenceStatus() {
+    return apiRequest<IntelligenceStatusResponse>('/intelligence/status');
+  },
+  runIntelligenceSmokeTest() {
+    return apiRequest<AIGenerationResponse>('/intelligence/smoke-test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+  queryIntelligenceTools(input: AIQueryRequest) {
+    return apiRequest<AIQueryResponse>('/intelligence/query', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 };

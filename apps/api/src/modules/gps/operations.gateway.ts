@@ -8,13 +8,25 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
+import { SystemRole } from '@tracemind/shared-types';
 import { Server, Socket } from 'socket.io';
+import { PrismaService } from '@/database/prisma.service';
 import { JwtAccessPayload } from '@/modules/auth/strategies/jwt.strategy';
 
 @WebSocketGateway({
   namespace: '/operations',
   cors: {
-    origin: true,
+    origin: (origin, callback) => {
+      const allowed = (process.env.CORS_ORIGINS ?? 'http://localhost:3000')
+        .split(',')
+        .map((v) => v.trim())
+        .filter(Boolean);
+      if (!origin || allowed.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Origin not allowed by WebSocket CORS policy'), false);
+      }
+    },
     credentials: true,
   },
 })
@@ -28,6 +40,7 @@ export class OperationsGateway implements OnGatewayConnection, OnGatewayDisconne
   constructor(
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async handleConnection(@ConnectedSocket() client: Socket): Promise<void> {
@@ -45,13 +58,34 @@ export class OperationsGateway implements OnGatewayConnection, OnGatewayDisconne
         secret: this.configService.get<string>('auth.accessSecret'),
       });
 
-      if (payload.orgId) {
-        const orgRoom = `org:${payload.orgId}`;
+      const user = await this.prisma.user.findFirst({
+        where: { id: payload.sub, deletedAt: null, status: 'ACTIVE' },
+        select: {
+          id: true,
+          organizationId: true,
+          role: { select: { systemRole: true } },
+          organization: { select: { isActive: true, deletedAt: true } },
+        },
+      });
+      if (!user) {
+        client.disconnect(true);
+        return;
+      }
+      if (
+        user.role.systemRole !== SystemRole.SUPER_ADMIN &&
+        (!user.organization || !user.organization.isActive || user.organization.deletedAt)
+      ) {
+        client.disconnect(true);
+        return;
+      }
+
+      if (user.organizationId) {
+        const orgRoom = `org:${user.organizationId}`;
         await client.join(orgRoom);
         this.logger.debug(`Socket ${client.id} joined tenant room ${orgRoom}`);
       }
-      client.data.organizationId = payload.orgId;
-      client.data.userId = payload.sub;
+      client.data.organizationId = user.organizationId;
+      client.data.userId = user.id;
     } catch {
       client.disconnect(true);
     }

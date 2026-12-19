@@ -1,13 +1,30 @@
--- Defense-in-depth Row-Level Security (RLS) policy template for TraceMind
--- The application sets `SET LOCAL app.current_organization_id = '<uuid>';` inside
--- tenant-scoped transactions when RLS enforcement is active.
--- Note: Use a non-superuser database role in production so FORCE ROW LEVEL SECURITY applies.
-
--- Example for tenant-scoped tables:
--- ALTER TABLE users ENABLE ROW LEVEL SECURITY;
--- ALTER TABLE users FORCE ROW LEVEL SECURITY;
--- CREATE POLICY users_tenant_isolation ON users
---   USING (
---     current_setting('app.current_organization_id', true) IS NULL
---     OR organization_id::text = current_setting('app.current_organization_id', true)
---   );
+-- Defense-in-depth Row-Level Security & Least-Privilege Runtime DB Architecture
+-- 1. Migration role (`DATABASE_URL`, e.g., `tracemind`): owns schema and executes `prisma migrate deploy`.
+-- 2. Application runtime role (`RUNTIME_DATABASE_URL`, e.g., `tracemind_app`): `NOSUPERUSER NOBYPASSRLS`.
+--    Granted DML across operational/AI tables (excluding `_prisma_migrations`) plus sequence & PostGIS EXECUTE.
+--    Use `infrastructure/scripts/setup-runtime-db-role.sh` with `RUNTIME_DB_PASSWORD` to enable LOGIN safely.
+--
+-- Tables currently PROTECTED BY LIVE PostgreSQL RLS (ENABLE + FORCE ROW LEVEL SECURITY):
+--   * ai_conversations (owner_user_id + organization_id)
+--   * ai_messages (parent ai_conversations join)
+--   * ai_briefings (organization_id / requested_by_user_id / SUPER_ADMIN / SYSTEM_SCHEDULER)
+--   * ai_briefing_schedules (owner_user_id + organization_id / SYSTEM_SCHEDULER)
+--   * anomaly_rule_configurations (organization_id / SUPER_ADMIN)
+--   * operational_anomalies (organization_id / SUPER_ADMIN)
+--   * anomaly_review_events (parent operational_anomalies join)
+--   * anomaly_detection_runs (organization_id / SUPER_ADMIN)
+--   * operational_recommendations (organization_id / SUPER_ADMIN / SYSTEM_SCHEDULER)
+--   * recommendation_review_events (parent operational_recommendations join)
+--   * recommendation_generation_runs (organization_id / SUPER_ADMIN / SYSTEM_SCHEDULER)
+--   * intelligence_report_schedules (owner_user_id + organization_id / SYSTEM_SCHEDULER)
+--   * intelligence_reports (organization_id / requested_by_user_id / SUPER_ADMIN / SYSTEM_SCHEDULER)
+--   * intelligence_report_files (parent intelligence_reports join)
+--   * ai_usage_records (organization_id / SUPER_ADMIN / SYSTEM_SCHEDULER / SYSTEM_WORKER)
+--
+-- Tables currently protected ONLY BY APPLICATION-LEVEL AUTHORIZATION (AuthorizationScopeService + Prisma guards):
+--   * users, organizations, roles, permissions, role_permissions, refresh_tokens, password_reset_tokens
+--   * teams, team_members, customers, assignments, visits, visit_evidences, attendance, gps_points,
+--     activity_events, notifications, audit_logs
+--   Reason: Login lookups, refresh rotation, platform administration, and cross-org background schedulers
+--   require explicit unauthenticated/system transactions; RLS on these core tables would require dedicated
+--   SECURITY DEFINER lookup helpers and per-request session middleware outside this phase.

@@ -1,19 +1,172 @@
-import { Sparkles } from 'lucide-react';
-import { ModuleFoundationView } from '@/components/layout/module-foundation-view';
+'use client';
+
+import * as React from 'react';
+import dynamic from 'next/dynamic';
+import { FileBarChart2, FileText, Lightbulb, ShieldAlert, Sparkles } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { PageSkeleton } from '@/components/ui/states';
+
+const AskTraceMindWorkspace = dynamic(
+  () => import('@/features/intelligence/ask-tracemind-workspace').then((m) => m.AskTraceMindWorkspace),
+  { loading: () => <PageSkeleton /> },
+);
+const BriefingsWorkspace = dynamic(
+  () => import('@/features/intelligence/briefings-workspace').then((m) => m.BriefingsWorkspace),
+  { loading: () => <PageSkeleton /> },
+);
+const AnomaliesWorkspace = dynamic(
+  () => import('@/features/intelligence/anomalies-workspace').then((m) => m.AnomaliesWorkspace),
+  { loading: () => <PageSkeleton /> },
+);
+const RecommendationsWorkspace = dynamic(
+  () =>
+    import('@/features/intelligence/recommendations-workspace').then(
+      (m) => m.RecommendationsWorkspace,
+    ),
+  { loading: () => <PageSkeleton /> },
+);
+const ReportsWorkspace = dynamic(
+  () => import('@/features/intelligence/reports-workspace').then((m) => m.ReportsWorkspace),
+  { loading: () => <PageSkeleton /> },
+);
+
+type IntelligenceTab = 'chat' | 'briefings' | 'anomalies' | 'recommendations' | 'reports';
+
+const TABS: Array<{ id: IntelligenceTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+  { id: 'chat', label: 'Ask TraceMind', icon: Sparkles },
+  { id: 'briefings', label: 'Operational Briefings', icon: FileText },
+  { id: 'anomalies', label: 'Anomaly Detection', icon: ShieldAlert },
+  { id: 'recommendations', label: 'Smart Recommendations', icon: Lightbulb },
+  { id: 'reports', label: 'AI Reports', icon: FileBarChart2 },
+];
+
+function IntelligenceHubInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const tabParam = searchParams.get('tab');
+  const briefingIdParam = searchParams.get('briefingId');
+  const anomalyIdParam = searchParams.get('anomalyId');
+  const recommendationIdParam = searchParams.get('recommendationId');
+  const reportIdParam = searchParams.get('reportId');
+  const conversationIdParam = searchParams.get('conversationId');
+
+  const activeTab: IntelligenceTab =
+    tabParam === 'reports' || (!tabParam && Boolean(reportIdParam))
+      ? 'reports'
+      : tabParam === 'recommendations' || (!tabParam && Boolean(recommendationIdParam))
+        ? 'recommendations'
+        : tabParam === 'anomalies' || (!tabParam && Boolean(anomalyIdParam))
+          ? 'anomalies'
+          : tabParam === 'briefings' || (!tabParam && Boolean(briefingIdParam))
+            ? 'briefings'
+            : 'chat';
+
+  const switchTab = (tab: IntelligenceTab) => {
+    router.replace(`/intelligence?tab=${tab}`);
+  };
+
+  const handleDiscuss = (conversationId: string) => {
+    router.replace(`/intelligence?tab=chat&conversationId=${conversationId}`);
+  };
+
+  const onTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextTab: IntelligenceTab | null = null;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      nextTab = TABS[(idx + 1) % TABS.length]!.id;
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      nextTab = TABS[(idx - 1 + TABS.length) % TABS.length]!.id;
+    }
+    if (nextTab) {
+      switchTab(nextTab);
+      requestAnimationFrame(() => {
+        document.getElementById(`intel-tab-${nextTab}`)?.focus();
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="tablist"
+          aria-label="Intelligence workspaces"
+          className="inline-flex flex-wrap rounded-xl border border-border bg-surface p-1 shadow-xs"
+        >
+          {TABS.map((tab, idx) => {
+            const Icon = tab.icon;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                id={`intel-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`intel-panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => switchTab(tab.id)}
+                onKeyDown={(e) => onTabKeyDown(e, idx)}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  selected
+                    ? 'bg-primary text-white shadow-xs'
+                    : 'text-muted hover:bg-surface-subtle hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div
+        id={`intel-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`intel-tab-${activeTab}`}
+      >
+        {activeTab === 'reports' ? (
+          <ReportsWorkspace
+            key={`reports-${reportIdParam ?? 'default'}`}
+            initialReportId={reportIdParam}
+            onDiscussConversation={handleDiscuss}
+          />
+        ) : activeTab === 'recommendations' ? (
+          <RecommendationsWorkspace
+            key={`recommendations-${recommendationIdParam ?? 'default'}`}
+            initialRecommendationId={recommendationIdParam}
+            onDiscussConversation={handleDiscuss}
+          />
+        ) : activeTab === 'anomalies' ? (
+          <AnomaliesWorkspace
+            key={`anomalies-${anomalyIdParam ?? 'default'}`}
+            initialAnomalyId={anomalyIdParam}
+            onDiscussConversation={handleDiscuss}
+          />
+        ) : activeTab === 'briefings' ? (
+          <BriefingsWorkspace
+            key={`briefings-${briefingIdParam ?? 'default'}`}
+            initialBriefingId={briefingIdParam}
+            onDiscussConversation={handleDiscuss}
+          />
+        ) : (
+          <AskTraceMindWorkspace
+            key={`chat-${conversationIdParam ?? 'default'}`}
+            initialConversationId={conversationIdParam}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function IntelligencePage() {
   return (
-    <ModuleFoundationView
-      title="AI Operations Intelligence"
-      description="Typed boundary prepared for Python FastAPI + Gemini daily summaries and anomaly detection."
-      icon={Sparkles}
-      endpointPath="/api/v1/intelligence/status"
-      capabilities={[
-        'Daily operational summary generation',
-        'Route & check-in anomaly detection',
-        'Natural-language analytics queries',
-        'Server-side-only AI credential isolation',
-      ]}
-    />
+    <React.Suspense fallback={<PageSkeleton />}>
+      <IntelligenceHubInner />
+    </React.Suspense>
   );
 }

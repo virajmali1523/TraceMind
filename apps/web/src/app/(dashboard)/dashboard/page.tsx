@@ -19,6 +19,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorState, PageSkeleton } from '@/components/ui/states';
 import { ApiClientError } from '@/lib/api-client';
+import { formatCount } from '@/lib/format';
 import { useAuth } from '@/providers/auth-provider';
 import { operationsService } from '@/services/operations.service';
 
@@ -210,7 +211,9 @@ export default function DashboardOverviewPage() {
                 </div>
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-primary">{item.value}</div>
+                <div className="text-3xl font-bold tabular-nums text-primary">
+                  {formatCount(item.value)}
+                </div>
                 <p className="mt-1 text-xs text-muted">{item.hint}</p>
               </CardContent>
             </Card>
@@ -227,25 +230,27 @@ export default function DashboardOverviewPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <div className="flex justify-between border-b border-border pb-2">
-              <span className="text-muted">Signed in as</span>
-              <span className="font-medium text-foreground">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2">
+              <span className="shrink-0 text-muted">Signed in as</span>
+              <span className="min-w-0 break-all text-right font-medium text-foreground">
                 {user?.firstName} {user?.lastName} ({user?.email})
               </span>
             </div>
-            <div className="flex justify-between border-b border-border pb-2">
-              <span className="text-muted">Data Scope</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2">
+              <span className="shrink-0 text-muted">Data Scope</span>
               <span className="font-medium text-foreground">
                 {metrics?.scope ?? (isSuperAdmin ? 'PLATFORM' : 'ORGANIZATION')}
               </span>
             </div>
-            <div className="flex justify-between border-b border-border pb-2">
-              <span className="text-muted">Client Platform</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2">
+              <span className="shrink-0 text-muted">Client Platform</span>
               <span className="font-medium uppercase text-foreground">{user?.platform}</span>
             </div>
-            <div className="flex justify-between">
-              <span className="text-muted">Granted Permissions</span>
-              <span className="font-medium text-foreground">{user?.permissions.length ?? 0}</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <span className="shrink-0 text-muted">Granted Permissions</span>
+              <span className="font-medium tabular-nums text-foreground">
+                {formatCount(user?.permissions.length ?? 0)}
+              </span>
             </div>
           </CardContent>
         </Card>

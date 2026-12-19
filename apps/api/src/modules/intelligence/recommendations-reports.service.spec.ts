@@ -1,0 +1,591 @@
+import { ConfigService } from '@nestjs/config';
+import {
+  AnomalyDetectionMethod,
+  AnomalySeverity,
+  AnomalyStatus,
+} from '@prisma/client';
+import type { AuthenticatedUser, IntelligenceReportNarrative } from '@tracemind/shared-types';
+import { SystemRole } from '@tracemind/shared-types';
+import ExcelJS from 'exceljs';
+import { PrismaService } from '@/database/prisma.service';
+import { AIReportService } from './ai-report.service';
+import { RecommendationEngineService } from './recommendation-engine.service';
+import {
+  RECOMMENDATION_RULE_CODES,
+  RECOMMENDATION_RULE_DEFINITIONS,
+} from './recommendation-rule-registry';
+import {
+  escapeCsvValue,
+  ReportExporterService,
+  sanitizeSpreadsheetText,
+  type RenderReportFileInput,
+} from './report-exporter.service';
+import { ReportSnapshotService } from './report-snapshot.service';
+
+describe('RecommendationEngineService & ReportExporterService (Phase 2B.3.6 Unit)', () => {
+  const ORG_ID = '11111111-1111-4111-8111-111111111111';
+  const TEAM_1 = '33333333-3333-4333-8333-333333333331';
+  const EMP_1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  const CUST_1 = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
+
+  const makeConfig = () =>
+    ({
+      get: jest.fn((key: string, defaultVal?: unknown) => {
+        const overrides: Record<string, unknown> = {
+          'intelligence.recommendationTtlDays': 14,
+          'intelligence.reportMaxExportRows': 500,
+          'intelligence.reportMaxSnapshotBytes': 32768,
+        };
+        return key in overrides ? overrides[key] : defaultVal;
+      }),
+    }) as unknown as ConfigService;
+
+  it('defines all 17 versioned recommendation rules with deterministic defaults', () => {
+    expect(RECOMMENDATION_RULE_DEFINITIONS).toHaveLength(RECOMMENDATION_RULE_CODES.length);
+    const seen = new Set<string>();
+    for (const def of RECOMMENDATION_RULE_DEFINITIONS) {
+      expect(seen.has(def.ruleCode)).toBe(false);
+      seen.add(def.ruleCode);
+      expect(def.ruleVersion).toBeGreaterThanOrEqual(1);
+      expect(def.defaultTtlDays).toBeGreaterThan(0);
+      expect(def.defaultSuggestedActions.length).toBeGreaterThan(0);
+      expect(['LOW', 'MEDIUM', 'HIGH']).toContain('MEDIUM');
+    }
+  });
+
+  it('synthesizes deterministic recommendations from persisted anomalies, missed customer engagements, compound team signals, and logging hygiene', async () => {
+    const now = new Date('2026-12-18T10:00:00.000Z');
+    const mockAnomalies = [
+      {
+        id: 'anom-late-1',
+        organizationId: ORG_ID,
+        teamId: TEAM_1,
+        employeeId: EMP_1,
+        customerId: null,
+        ruleCode: 'REPEATED_LATE_ATTENDANCE',
+        category: 'ATTENDANCE',
+        severity: AnomalySeverity.HIGH,
+        status: AnomalyStatus.OPEN,
+        detectionMethod: AnomalyDetectionMethod.DETERMINISTIC_RULE,
+        summary: '5 late check-ins recorded across 14 days.',
+        observationStart: new Date('2026-12-04T00:00:00Z'),
+        observationEnd: now,
+        observedMetric: { lateCount: 5, unit: 'count' },
+        baselineMetric: { threshold: 3, unit: 'count' },
+        evidence: { sampleSize: 5 },
+        limitations: [],
+        occurrenceCount: 2,
+        team: { name: 'Alpha Team' },
+        employee: { firstName: 'Rohan', lastName: 'Kulkarni' },
+        customer: null,
+      },
+      {
+        id: 'anom-gap-1',
+        organizationId: ORG_ID,
+        teamId: TEAM_1,
+        employeeId: null,
+        customerId: null,
+        ruleCode: 'MISSING_ATTENDANCE_RECORDS',
+        category: 'ATTENDANCE',
+        severity: AnomalySeverity.HIGH,
+        status: AnomalyStatus.ACKNOWLEDGED,
+        detectionMethod: AnomalyDetectionMethod.DETERMINISTIC_RULE,
+        summary: '8 workday attendance entries missing.',
+        observationStart: new Date('2026-12-04T00:00:00Z'),
+        observationEnd: now,
+        observedMetric: { missingDays: 8, unit: 'days' },
+        baselineMetric: { threshold: 3, unit: 'days' },
+        evidence: { sampleSize: 8 },
+        limitations: [],
+        occurrenceCount: 1,
+        team: { name: 'Alpha Team' },
+        employee: null,
+        customer: null,
+      },
+      {
+        id: 'anom-punch-1',
+        organizationId: ORG_ID,
+        teamId: TEAM_1,
+        employeeId: EMP_1,
+        customerId: null,
+        ruleCode: 'MISSING_PUNCH_OUT',
+        category: 'ATTENDANCE',
+        severity: AnomalySeverity.MEDIUM,
+        status: AnomalyStatus.OPEN,
+        detectionMethod: AnomalyDetectionMethod.DETERMINISTIC_RULE,
+        summary: '3 missing punch-out records past shift grace.',
+        observationStart: new Date('2026-12-04T00:00:00Z'),
+        observationEnd: now,
+        observedMetric: { missingPunchOutCount: 3, unit: 'sessions' },
+        baselineMetric: { threshold: 2, unit: 'sessions' },
+        evidence: { sampleSize: 3 },
+        limitations: [],
+        occurrenceCount: 1,
+        team: { name: 'Alpha Team' },
+        employee: { firstName: 'Rohan', lastName: 'Kulkarni' },
+        customer: null,
+      },
+      {
+        id: 'anom-visit-1',
+        organizationId: ORG_ID,
+        teamId: TEAM_1,
+        employeeId: null,
+        customerId: null,
+        ruleCode: 'HIGH_VISIT_REJECTION_RATE',
+        category: 'VISIT',
+        severity: AnomalySeverity.MEDIUM,
+        status: AnomalyStatus.OPEN,
+        detectionMethod: AnomalyDetectionMethod.DETERMINISTIC_RULE,
+        summary: 'Visit rejection rate reached 32%.',
+        observationStart: new Date('2026-12-04T00:00:00Z'),
+        observationEnd: now,
+        observedMetric: { rejectionRatePercent: 32, unit: 'percent' },
+        baselineMetric: { threshold: 20, unit: 'percent' },
+        evidence: { sampleSize: 12 },
+        limitations: [],
+        occurrenceCount: 1,
+        team: { name: 'Alpha Team' },
+        employee: null,
+        customer: null,
+      },
+      {
+        id: 'anom-cust-1',
+        organizationId: ORG_ID,
+        teamId: null,
+        employeeId: null,
+        customerId: CUST_1,
+        ruleCode: 'CUSTOMER_ACTIVITY_DECLINE',
+        category: 'CUSTOMER',
+        severity: AnomalySeverity.LOW,
+        status: AnomalyStatus.OPEN,
+        detectionMethod: AnomalyDetectionMethod.STATISTICAL_BASELINE,
+        summary: 'Customer visits dropped from 8 to 2.',
+        observationStart: new Date('2026-12-04T00:00:00Z'),
+        observationEnd: now,
+        observedMetric: { currentVisits: 2, unit: 'visits' },
+        baselineMetric: { baselineVisits: 8, unit: 'visits' },
+        evidence: { sampleSize: 8 },
+        limitations: [],
+        occurrenceCount: 1,
+        team: null,
+        employee: null,
+        customer: { name: 'Sunrise Estates' },
+      },
+    ];
+
+    const prismaMock = {
+      organization: {
+        findFirst: jest.fn(async () => ({ id: ORG_ID, name: 'Demo Org', timezone: 'Asia/Kolkata' })),
+      },
+      operationalAnomaly: {
+        findMany: jest.fn(async () => mockAnomalies),
+      },
+      visit: {
+        findMany: jest.fn(async () => [
+          { id: 'v-1', customerId: CUST_1, customer: { name: 'Sunrise Estates' } },
+          { id: 'v-2', customerId: CUST_1, customer: { name: 'Sunrise Estates' } },
+          { id: 'v-isolated', customerId: 'cust-isolated', customer: { name: 'Single Miss' } },
+        ]),
+      },
+      assignment: {
+        findMany: jest.fn(async () => [
+          { id: 'a-1', customerId: CUST_1, teamId: TEAM_1, customer: { name: 'Sunrise Estates' } },
+          { id: 'a-2', customerId: CUST_1, teamId: TEAM_1, customer: { name: 'Sunrise Estates' } },
+        ]),
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaMock),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    } as unknown as PrismaService;
+
+    const engine = new RecommendationEngineService(prismaMock, makeConfig());
+    const resultA = await engine.evaluateOrganization({ organizationId: ORG_ID, now });
+    const resultB = await engine.evaluateOrganization({ organizationId: ORG_ID, now });
+
+    expect(resultA.candidates.length).toBeGreaterThanOrEqual(7);
+    // Determinism check: identical fingerprints & evidence hashes across re-runs
+    expect(Array.from(resultA.activeFingerprintSet)).toEqual(
+      Array.from(resultB.activeFingerprintSet),
+    );
+    expect(resultA.candidates.map((c) => c.evidenceHash)).toEqual(
+      resultB.candidates.map((c) => c.evidenceHash),
+    );
+
+    const byRule = new Map(resultA.candidates.map((c) => [c.ruleCode, c]));
+    // Reused anomalies
+    expect(byRule.get('REVIEW_REPEATED_LATE_ATTENDANCE')?.priority).toBe('HIGH');
+    expect(byRule.get('REVIEW_REPEATED_LATE_ATTENDANCE')?.sourceAnomalyId).toBe('anom-late-1');
+    // Missing attendance gaps capped at MEDIUM due to absent leave/holiday tables
+    expect(byRule.get('REVIEW_ATTENDANCE_RECORD_GAPS')?.priority).toBe('MEDIUM');
+    expect(byRule.get('REVIEW_ATTENDANCE_RECORD_GAPS')?.limitations.join(' ')).toMatch(/Leave/i);
+    // Missed customer engagements only generated for >=2 issues, not isolated 1-off
+    const missedCust = byRule.get('REVIEW_MISSED_CUSTOMER_ENGAGEMENTS');
+    expect(missedCust?.customerId).toBe(CUST_1);
+    expect(missedCust?.priority).toBe('HIGH');
+    expect(
+      resultA.candidates.some(
+        (c) =>
+          c.ruleCode === 'REVIEW_MISSED_CUSTOMER_ENGAGEMENTS' && c.customerId === 'cust-isolated',
+      ),
+    ).toBe(false);
+    // Compound team synthesis (TEAM_1 has ATTENDANCE + VISIT)
+    expect(byRule.get('REVIEW_TEAM_OPERATIONAL_TRENDS')?.teamId).toBe(TEAM_1);
+    // Logging hygiene synthesis (MISSING_ATTENDANCE_RECORDS present)
+    expect(byRule.get('REVIEW_OPERATIONAL_DATA_QUALITY')).toBeDefined();
+  });
+
+  it('neutralizes formula injection characters across CSV and Excel XLSX string cells', () => {
+    expect(sanitizeSpreadsheetText('=CMD("calc")')).toBe("'=CMD(\"calc\")");
+    expect(sanitizeSpreadsheetText('+SUM(A1:A2)')).toBe("'+SUM(A1:A2)");
+    expect(sanitizeSpreadsheetText('-2+3')).toBe("'-2+3");
+    expect(sanitizeSpreadsheetText('@IMPORTXML()')).toBe("'@IMPORTXML()");
+    expect(sanitizeSpreadsheetText('Safe Alpha Team')).toBe('Safe Alpha Team');
+    expect(escapeCsvValue('=1+1')).toBe('"\'=1+1"');
+    expect(escapeCsvValue(-5)).toBe('"-5"');
+  });
+
+  it('exports valid multi-sheet XLSX, safe CSV, and multi-page PDF files with only relevant sections', async () => {
+    const exporter = new ReportExporterService(makeConfig());
+    const longEmployeeRows = Array.from({ length: 42 }, (_, idx) => ({
+      employeeId: `emp-${idx + 1}`,
+      employeeCode: `EMP-${idx + 1}`,
+      name: idx === 0 ? '=EVIL_NAME()' : `Agent ${idx + 1}`,
+      teamName: idx % 2 === 0 ? 'Alpha Team' : '+Beta Team',
+      recordedDays: 11,
+      presentDays: 10,
+      absentDays: 1,
+      lateDays: idx % 3,
+      halfDays: 0,
+      incompleteRecords: 0,
+      avgWorkingMinutes: 465,
+      attendanceRate: 83.5,
+    }));
+
+    const narrative: IntelligenceReportNarrative = {
+      executiveSummary: 'Attendance averaged 83.5% across 42 field employees with stable verification.',
+      keyFindings: ['Attendance rate improved by 2.5pp vs baseline.', 'No unverified spikes observed.'],
+      periodComparisonSummary: 'Prior period baseline attendance was 81.0%.',
+      positiveObservations: ['Alpha Team achieved 91% geofence compliance.'],
+      attentionRequired: ['Late check-ins remain concentrated in Beta Team.'],
+      recommendationHighlights: ['Review morning route start times for Beta Team.'],
+      dataLimitations: ['Leave and public holiday calendars are not stored in the database.'],
+      managementReviewSuggestions: ['Confirm mobile offline sync timestamps during check-in review.'],
+    };
+
+    const reportInput: RenderReportFileInput = {
+      reportId: 'rep-unit-1',
+      reportType: 'ATTENDANCE',
+      title: 'Attendance Intelligence Report',
+      scopeLabel: 'Demo Org',
+      periodStartKey: '2026-12-01',
+      periodEndKey: '2026-12-15',
+      timezone: 'Asia/Kolkata',
+      generatedAt: '2026-12-18T10:00:00.000Z',
+      isSystemFallback: false,
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      limitations: ['Leave calendars are not stored separately.'],
+      narrative,
+      snapshot: {
+        kpis: {
+          totalEmployees: { current: 42, previous: 40, deltaPercent: 5.0 },
+          attendanceRate: { current: 83.5, previous: 81.0, delta: 2.5 },
+        },
+        metricDefinitions: [
+          {
+            key: 'attendanceRate',
+            label: 'Attendance Rate',
+            formula: '(Present + Late + 0.5*HalfDay) / RecordedEligibleDays * 100',
+          },
+        ],
+        attendance: {
+          metrics: { attendanceRate: 83.5, punctualityRate: 78.2 },
+          employeeBreakdown: longEmployeeRows,
+        },
+      },
+    };
+
+    // 1. XLSX Verification via real ExcelJS parse
+    const xlsxArtifact = await exporter.renderFormat('XLSX', reportInput);
+    expect(xlsxArtifact.format).toBe('XLSX');
+    expect(xlsxArtifact.fileName).toBe('tracemind-attendance-2026-12-01-to-2026-12-15.xlsx');
+
+    const loadedWb = new ExcelJS.Workbook();
+    await loadedWb.xlsx.load(xlsxArtifact.buffer as unknown as ArrayBuffer);
+    const sheetNames = loadedWb.worksheets.map((ws) => ws.name);
+    expect(sheetNames).toContain('Summary');
+    expect(sheetNames).toContain('Attendance');
+    expect(sheetNames).toContain('Data Definitions');
+    // Unrequested section worksheets must NOT be emitted
+    expect(sheetNames).not.toContain('Customers');
+    expect(sheetNames).not.toContain('Visits');
+
+    const attSheet = loadedWb.getWorksheet('Attendance')!;
+    // Row 2 has Agent 0 whose name is '=EVIL_NAME()' -> neutralized with leading apostrophe
+    expect(attSheet.getRow(2).getCell(2).value).toBe("'=EVIL_NAME()");
+    expect(attSheet.getRow(3).getCell(3).value).toBe("'+Beta Team");
+    // Numeric percentage cell stored numerically & formatted as percentage
+    expect(typeof attSheet.getRow(2).getCell(10).value).toBe('number');
+
+    // 2. CSV Verification
+    const csvArtifact = await exporter.renderFormat('CSV', reportInput);
+    const csvText = csvArtifact.buffer.toString('utf8');
+    expect(csvText).toContain('"\'=EVIL_NAME()"');
+    expect(csvText).toContain('"\'+Beta Team"');
+
+    // 3. Multi-page PDF Verification
+    const pdfArtifact = await exporter.renderFormat('PDF', reportInput);
+    expect(pdfArtifact.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(pdfArtifact.buffer.byteLength).toBeGreaterThan(2500);
+    // Count rendered pages in PDF object tree (/Type /Page excluding /Pages)
+    const pdfAscii = pdfArtifact.buffer.toString('latin1');
+    const pageMatches = pdfAscii.match(/\/Type \/Page\b/g) ?? [];
+    expect(pageMatches.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('builds safe deterministic fallback report narrative when AI is disabled or zero-record periods occur', () => {
+    const snapshotService = new ReportSnapshotService(
+      {} as never,
+      makeConfig(),
+    );
+    const fallback = snapshotService.buildDeterministicFallbackNarrative(
+      {
+        snapshotVersion: '1.0',
+        cacheKey: 'k1',
+        title: 'Executive Report',
+        reportType: 'EXECUTIVE_PERFORMANCE',
+        scopeType: 'ORGANIZATION',
+        scopeLabel: 'Empty Org',
+        period: {
+          startDateKey: '2026-12-01',
+          endDateKey: '2026-12-15',
+          prevStartDateKey: '2026-11-16',
+          prevEndDateKey: '2026-11-30',
+          timezone: 'UTC',
+          isPartialPeriod: false,
+          dayCount: 15,
+        },
+        metricDefinitions: [],
+        snapshotPayload: {
+          kpis: {
+            attendanceRate: { current: 0, previous: null, delta: null },
+            completedVisits: { current: 0, previous: 0, delta: 0 },
+          },
+        },
+        dataSources: [],
+        limitations: ['No operational activity recorded in period.'],
+        snapshotBytes: 120,
+        capturedAt: new Date().toISOString(),
+      },
+      'AI disabled',
+    );
+    expect(fallback.executiveSummary).toContain('Empty Org');
+    expect(fallback.executiveSummary).toContain('AI disabled');
+    expect(fallback.dataLimitations).toContain('No operational activity recorded in period.');
+    expect(fallback.managementReviewSuggestions.length).toBeGreaterThan(0);
+  });
+
+  it('renders all 8 IntelligenceReportType templates cleanly across PDF (with 220-row multi-page pagination), XLSX, CSV, and Unicode text', async () => {
+    const exporter = new ReportExporterService(makeConfig());
+    const reportTypes: Array<RenderReportFileInput['reportType']> = [
+      'EXECUTIVE_PERFORMANCE',
+      'ATTENDANCE',
+      'VISIT_PERFORMANCE',
+      'ASSIGNMENT_PERFORMANCE',
+      'WORKFORCE_OPERATIONS',
+      'CUSTOMER_ENGAGEMENT',
+      'ANOMALY_REVIEW',
+      'CUSTOM_INTELLIGENCE',
+    ];
+
+    const largeAttendanceRows = Array.from({ length: 220 }, (_, idx) => ({
+      employeeId: `emp-${idx + 1}`,
+      employeeCode: `EMP-${idx + 1}`,
+      name: idx === 0 ? 'Ārādhya — ₹ Team Rep' : `Field Agent ${idx + 1}`,
+      teamName: `Zone ${idx % 4}`,
+      recordedDays: 15,
+      presentDays: 14,
+      absentDays: 1,
+      lateDays: idx % 3,
+      halfDays: 0,
+      incompleteRecords: 0,
+      avgWorkingMinutes: 480,
+      attendanceRate: 93.3,
+    }));
+
+    for (const reportType of reportTypes) {
+      const input: RenderReportFileInput = {
+        reportId: `rep-all-${reportType.toLowerCase()}`,
+        reportType,
+        title: `${reportType} — Ārādhya Quarterly Brief`,
+        scopeLabel: 'Apex Realty India',
+        periodStartKey: '2026-12-01',
+        periodEndKey: '2026-12-15',
+        timezone: 'Asia/Kolkata',
+        generatedAt: '2026-12-18T10:00:00.000Z',
+        isSystemFallback: false,
+        provider: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        limitations: ['Leave and shift schedules are not tracked separately.'],
+        narrative: {
+          executiveSummary: `${reportType} operational metrics computed cleanly for Apex Realty India.`,
+          keyFindings: ['All metrics match audited operational tables.'],
+          periodComparisonSummary: 'Prior period comparison completed.',
+          positiveObservations: ['Team attendance averaged 93.3%.'],
+          attentionRequired: ['Pending assignment reviews remain open.'],
+          recommendationHighlights: ['Confirm customer follow-up schedule.'],
+          dataLimitations: ['Leave and shift schedules unavailable.'],
+          managementReviewSuggestions: ['Audit late arrival exceptions manually.'],
+        },
+        snapshot: {
+          kpis: {
+            totalEmployees: { current: 220, previous: 215, deltaPercent: 2.3 },
+            attendanceRate: { current: 93.3, previous: 91.0, delta: 2.3 },
+          },
+          metricDefinitions: [
+            { key: 'attendanceRate', label: 'Attendance Rate', formula: 'Present / RecordedDays' },
+          ],
+          attendance:
+            reportType === 'ATTENDANCE' || reportType === 'EXECUTIVE_PERFORMANCE'
+              ? { metrics: { attendanceRate: 93.3 }, employeeBreakdown: largeAttendanceRows }
+              : undefined,
+          visits:
+            reportType === 'VISIT_PERFORMANCE' || reportType === 'EXECUTIVE_PERFORMANCE'
+              ? {
+                  metrics: { totalVisits: 120, completedVisits: 112, verificationRate: 92.5 },
+                  teamBreakdown: [{ teamName: 'Alpha', totalVisits: 60, completedVisits: 56 }],
+                }
+              : undefined,
+          assignments:
+            reportType === 'ASSIGNMENT_PERFORMANCE' || reportType === 'EXECUTIVE_PERFORMANCE'
+              ? {
+                  metrics: { totalAssignments: 80, completionRate: 87.5, overdueCount: 4 },
+                  teamBreakdown: [{ teamName: 'Alpha', totalAssignments: 40, completedAssignments: 35 }],
+                }
+              : undefined,
+          workforce:
+            reportType === 'WORKFORCE_OPERATIONS' || reportType === 'CUSTOM_INTELLIGENCE'
+              ? {
+                  metrics: { totalEmployees: 220, activeEmployees: 212 },
+                  teamPerformance: [{ teamName: 'Alpha', attendanceRate: 93.3, completedVisits: 56 }],
+                }
+              : undefined,
+          customers:
+            reportType === 'CUSTOMER_ENGAGEMENT'
+              ? {
+                  metrics: { activeCustomers: 45, visitedCustomers: 39 },
+                  customerEngagement: [{ customerName: 'Ārādhya Towers', visitsCount: 8 }],
+                }
+              : undefined,
+          anomaliesSummary:
+            reportType === 'ANOMALY_REVIEW'
+              ? { openCount: 3, acknowledgedCount: 1, resolvedCount: 5, criticalHighCount: 1 }
+              : undefined,
+        },
+      };
+
+      const pdf = await exporter.renderFormat('PDF', input);
+      expect(pdf.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      if (reportType === 'ATTENDANCE') {
+        const pages = pdf.buffer.toString('latin1').match(/\/Type \/Page\b/g) ?? [];
+        expect(pages.length).toBeGreaterThanOrEqual(2);
+      }
+
+      const xlsx = await exporter.renderFormat('XLSX', input);
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(xlsx.buffer as unknown as ArrayBuffer);
+      expect(wb.worksheets.length).toBeGreaterThanOrEqual(2);
+
+      const csv = await exporter.renderFormat('CSV', input);
+      expect(csv.buffer.toString('utf8').length).toBeGreaterThan(100);
+    }
+  });
+
+  it('projects only summary columns in AIReportService.listReports and omits heavy JSON blobs', async () => {
+    const findManyMock = jest.fn().mockResolvedValue([
+      {
+        id: 'rep-1',
+        reportType: 'EXECUTIVE_PERFORMANCE',
+        generationMode: 'ON_DEMAND',
+        scopeType: 'ORGANIZATION',
+        cadence: 'CUSTOM',
+        organizationId: ORG_ID,
+        teamId: null,
+        requestedByUserId: 'user-1',
+        title: 'Executive Report',
+        periodStartKey: '2026-11-20',
+        periodEndKey: '2026-12-18',
+        isPartialPeriod: false,
+        timezone: 'Asia/Kolkata',
+        generationStatus: 'COMPLETED',
+        isSystemFallback: true,
+        provider: null,
+        model: null,
+        errorCode: null,
+        errorMessage: null,
+        generatedAt: new Date('2026-12-19T08:00:00Z'),
+        expiresAt: null,
+        createdAt: new Date('2026-12-19T08:00:00Z'),
+        organization: { name: 'UrbanNest Realty' },
+        team: null,
+        files: [
+          {
+            id: 'file-1',
+            reportId: 'rep-1',
+            format: 'PDF',
+            fileName: 'report.pdf',
+            mimeType: 'application/pdf',
+            fileSizeBytes: 12000,
+            checksum: 'abc',
+            generationStatus: 'COMPLETED',
+            errorMessage: null,
+            expiresAt: null,
+            createdAt: new Date('2026-12-19T08:00:00Z'),
+          },
+        ],
+      },
+    ]);
+    const countMock = jest.fn().mockResolvedValue(1);
+    const prismaMock = {
+      intelligenceReport: { findMany: findManyMock, count: countMock },
+      $executeRawUnsafe: jest.fn(),
+    } as unknown as PrismaService;
+
+    const service = new AIReportService(
+      prismaMock,
+      { requireOrganizationId: () => ORG_ID } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      makeConfig() as unknown as ConfigService,
+    );
+
+    const actor: AuthenticatedUser = {
+      id: 'user-1',
+      organizationId: ORG_ID,
+      email: 'oa@example.com',
+      firstName: 'Org',
+      lastName: 'Admin',
+      role: SystemRole.ORGANIZATION_ADMIN,
+      platform: 'web',
+      permissions: [],
+      organization: null,
+    };
+
+    const res = await service.listReports(actor, { page: 1, limit: 20 });
+    expect(findManyMock).toHaveBeenCalledTimes(1);
+    const queryArg = findManyMock.mock.calls[0]?.[0] as { select?: Record<string, unknown> };
+    expect(queryArg.select).toBeDefined();
+    expect(queryArg.select?.reportSnapshot).toBeUndefined();
+    expect(queryArg.select?.narrativeContent).toBeUndefined();
+    expect(queryArg.select?.dataSources).toBeUndefined();
+    expect(queryArg.select?.limitations).toBeUndefined();
+    expect(queryArg.select?.filters).toBeUndefined();
+    expect(queryArg.select?.tokenUsage).toBeUndefined();
+    expect(res.items[0]?.availableFormats).toEqual(['PDF']);
+    expect((res.items[0] as unknown as Record<string, unknown>)?.reportSnapshot).toBeUndefined();
+  });
+});

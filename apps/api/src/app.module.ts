@@ -13,6 +13,7 @@ import {
 import { validateEnv } from './config/env.validation';
 import { PrismaModule } from './database/prisma.module';
 import { QueueModule } from './common/queues/queue.module';
+import { RedisModule } from './common/redis/redis.module';
 import { StorageService } from './common/storage/storage.service';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { ResponseTransformInterceptor } from './common/interceptors/response-transform.interceptor';
@@ -50,7 +51,12 @@ import { IntelligenceModule } from './modules/intelligence/intelligence.module';
     LoggerModule.forRoot({
       pinoHttp: {
         level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
-        redact: ['req.headers.authorization', 'req.headers.cookie'],
+        redact: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          'req.headers["x-internal-service-token"]',
+          'req.headers["x-ai-execution-context"]',
+        ],
         autoLogging: process.env.NODE_ENV !== 'test',
       },
     }),
@@ -64,7 +70,10 @@ import { IntelligenceModule } from './modules/intelligence/intelligence.module';
       ],
     }),
     PrismaModule,
-    ...(process.env.NODE_ENV === 'test' ? [] : [QueueModule]),
+    RedisModule,
+    ...(process.env.NODE_ENV !== 'test' || process.env.AI_REDIS_TEST_REAL === 'true'
+      ? [QueueModule]
+      : []),
     AuthorizationScopeModule,
     AuditModule,
     PlatformModule,

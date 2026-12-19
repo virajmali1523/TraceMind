@@ -1,10 +1,10 @@
 'use client';
 
 import * as React from 'react';
-import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-type ToastTone = 'success' | 'error' | 'info';
+type ToastTone = 'success' | 'error' | 'warning' | 'info';
 
 interface ToastItem {
   id: string;
@@ -30,7 +30,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     (input: Omit<ToastItem, 'id'>) => {
       const id = crypto.randomUUID();
       setToasts((prev) => [...prev, { ...input, id }]);
-      setTimeout(() => dismiss(id), 4500);
+      const durationMs = input.tone === 'error' ? 7000 : 4500;
+      setTimeout(() => dismiss(id), durationMs);
     },
     [dismiss],
   );
@@ -39,22 +40,34 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={{ notify }}>
       {children}
       <div
-        className="pointer-events-none fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2"
+        className="pointer-events-none fixed top-20 right-4 z-50 flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2"
         aria-live="polite"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.tone === 'error' ? 'alert' : 'status'}
             className={cn(
               'pointer-events-auto flex items-start gap-3 rounded-xl border bg-surface p-3.5 shadow-[var(--tm-shadow-md)]',
-              toast.tone === 'error' && 'border-danger/30',
-              toast.tone === 'success' && 'border-success/30',
+              toast.tone === 'error' && 'border-danger/35',
+              toast.tone === 'warning' && 'border-warning/35',
+              toast.tone === 'success' && 'border-success/35',
+              toast.tone === 'info' && 'border-info/35',
             )}
           >
-            {toast.tone === 'success' && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />}
-            {toast.tone === 'error' && <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />}
-            {toast.tone === 'info' && <Info className="mt-0.5 h-4 w-4 shrink-0 text-secondary" />}
-            <div className="flex-1">
+            {toast.tone === 'success' && (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success-text" aria-hidden="true" />
+            )}
+            {toast.tone === 'error' && (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-text" aria-hidden="true" />
+            )}
+            {toast.tone === 'warning' && (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-text" aria-hidden="true" />
+            )}
+            {toast.tone === 'info' && (
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-info-text" aria-hidden="true" />
+            )}
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-foreground">{toast.title}</p>
               {toast.description ? (
                 <p className="mt-0.5 text-xs text-muted">{toast.description}</p>
@@ -63,7 +76,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => dismiss(toast.id)}
-              className="rounded p-0.5 text-muted hover:text-foreground"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               aria-label="Dismiss notification"
             >
               <X className="h-3.5 w-3.5" />

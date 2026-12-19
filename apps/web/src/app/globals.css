@@ -1,11 +1,15 @@
 @import "tailwindcss";
 
 :root {
+  /* Brand & Neutrals */
   --tm-primary: #98272a;
   --tm-primary-hover: #7a1e21;
   --tm-primary-tint: #fbeaea;
-  --tm-secondary: #7a1e21;
+  --tm-primary-foreground: #ffffff;
+  --tm-secondary: #334155;
+  --tm-secondary-hover: #1e293b;
   --tm-accent: #98272a;
+  --tm-ring: #98272a;
   --tm-background: #f8f9fa;
   --tm-surface: #ffffff;
   --tm-surface-subtle: #f1f3f5;
@@ -13,12 +17,28 @@
   --tm-border-strong: #d0d6dc;
   --tm-text: #1e242b;
   --tm-muted: #5c6773;
+  --tm-disabled: #94a3b8;
+
+  /* Semantic Visualization & High-Contrast Text Tokens (WCAG 2.2 AA >= 4.5:1 on white/tints) */
   --tm-success: #26966a;
-  --tm-warning: #e8a23b;
+  --tm-success-text: #166549;
+  --tm-success-tint: #ecfdf5;
+  --tm-warning: #d97706;
+  --tm-warning-viz: #e8a23b;
+  --tm-warning-text: #92400e;
+  --tm-warning-tint: #fffbeb;
   --tm-danger: #d9534f;
+  --tm-danger-text: #b42318;
+  --tm-danger-tint: #fef2f2;
+  --tm-info: #2563eb;
+  --tm-info-text: #1d4ed8;
+  --tm-info-tint: #eff6ff;
+
+  /* Spacing, Radii & Elevation */
   --tm-radius-sm: 0.375rem;
   --tm-radius-md: 0.5rem;
   --tm-radius-lg: 0.75rem;
+  --tm-shadow-xs: 0 1px 1px 0 rgb(30 36 43 / 0.04);
   --tm-shadow-sm: 0 1px 2px 0 rgb(30 36 43 / 0.05);
   --tm-shadow-md: 0 4px 12px -2px rgb(30 36 43 / 0.08);
 }
@@ -27,8 +47,11 @@
   --color-primary: var(--tm-primary);
   --color-primary-hover: var(--tm-primary-hover);
   --color-primary-tint: var(--tm-primary-tint);
+  --color-primary-foreground: var(--tm-primary-foreground);
   --color-secondary: var(--tm-secondary);
+  --color-secondary-hover: var(--tm-secondary-hover);
   --color-accent: var(--tm-accent);
+  --color-ring: var(--tm-ring);
   --color-background: var(--tm-background);
   --color-surface: var(--tm-surface);
   --color-surface-subtle: var(--tm-surface-subtle);
@@ -36,11 +59,21 @@
   --color-border-strong: var(--tm-border-strong);
   --color-foreground: var(--tm-text);
   --color-muted: var(--tm-muted);
+  --color-disabled: var(--tm-disabled);
   --color-success: var(--tm-success);
+  --color-success-text: var(--tm-success-text);
+  --color-success-tint: var(--tm-success-tint);
   --color-warning: var(--tm-warning);
+  --color-warning-text: var(--tm-warning-text);
+  --color-warning-tint: var(--tm-warning-tint);
   --color-danger: var(--tm-danger);
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  --color-danger-text: var(--tm-danger-text);
+  --color-danger-tint: var(--tm-danger-tint);
+  --color-info: var(--tm-info);
+  --color-info-text: var(--tm-info-text);
+  --color-info-tint: var(--tm-info-tint);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 * {

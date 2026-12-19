@@ -6,8 +6,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 export default function LoginPage() {
   return (
     <AuthCardLayout
-      title="Sign in to TraceMind"
-      subtitle="Web portal for Super Admins, Organization Admins, and Team Leaders."
+      title="Welcome back"
+      subtitle="Sign in to your TraceMind workspace."
     >
       <React.Suspense fallback={<Skeleton className="h-56 w-full" />}>
         <LoginForm />

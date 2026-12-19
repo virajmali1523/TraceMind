@@ -261,6 +261,7 @@ export default function WorkforcePage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search workforce by name, email, or employee code"
             placeholder="Search by name, email, or employee code..."
             className="pl-9"
           />

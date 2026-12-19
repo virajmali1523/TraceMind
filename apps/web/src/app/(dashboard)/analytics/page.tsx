@@ -43,6 +43,27 @@ export default function AnalyticsPage() {
   const [filters, setFilters] = React.useState<AnalyticsFilterState>(DEFAULT_ANALYTICS_FILTERS);
   const [isExporting, setIsExporting] = React.useState(false);
 
+  React.useEffect(() => {
+    const syncActivityHash = (event?: Event) => {
+      const custom = event as CustomEvent<{ hash?: string }> | undefined;
+      const effectiveHash =
+        typeof custom?.detail?.hash === 'string' ? custom.detail.hash : window.location.hash;
+      if (effectiveHash === '#activity') {
+        setActiveTab('overview');
+        window.requestAnimationFrame(() => {
+          document.getElementById('activity')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+    };
+    syncActivityHash();
+    window.addEventListener('hashchange', syncActivityHash);
+    window.addEventListener('tm:hashchange', syncActivityHash);
+    return () => {
+      window.removeEventListener('hashchange', syncActivityHash);
+      window.removeEventListener('tm:hashchange', syncActivityHash);
+    };
+  }, []);
+
   const tabs = React.useMemo(
     () => [
       { key: 'overview' as const, label: 'Overview', icon: BarChart3 },
@@ -336,7 +357,13 @@ export default function AnalyticsPage() {
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => {
+                setActiveTab(tab.key);
+                if (typeof window !== 'undefined' && window.location.hash) {
+                  window.history.replaceState(null, '', '/analytics');
+                  window.dispatchEvent(new Event('tm:hashchange'));
+                }
+              }}
               className={cn(
                 'inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer',
                 isActive

@@ -231,6 +231,7 @@ export default function CustomersPage() {
         <Input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          aria-label="Search customers, companies, or cities"
           placeholder="Search customers, companies, or cities..."
           className="pl-9"
         />
