@@ -17,7 +17,8 @@ import {
 import { SystemRole } from '@tracemind/shared-types';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { DashboardSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { ApiClientError } from '@/lib/api-client';
 import { formatCount } from '@/lib/format';
 import { useAuth } from '@/providers/auth-provider';
@@ -32,8 +33,8 @@ export default function DashboardOverviewPage() {
     enabled: Boolean(user),
   });
 
-  if (overviewQuery.isLoading) {
-    return <PageSkeleton />;
+  if (overviewQuery.isLoading && !overviewQuery.data) {
+    return <DashboardSkeleton />;
   }
 
   if (overviewQuery.isError) {

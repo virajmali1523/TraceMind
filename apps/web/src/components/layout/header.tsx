@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, ExternalLink, Menu, RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
+import { ListSkeleton } from '@/components/ui/skeleton-presets';
 import { useAuth } from '@/providers/auth-provider';
 import { intelligenceService } from '@/services/intelligence.service';
 import { Breadcrumbs } from './breadcrumbs';
@@ -155,9 +156,8 @@ export function Header({
 
               <div className="max-h-80 divide-y divide-border/70 overflow-y-auto">
                 {notificationsQuery.isLoading ? (
-                  <div className="space-y-2 p-3.5">
-                    <div className="h-12 animate-pulse rounded-lg bg-surface-subtle" />
-                    <div className="h-12 animate-pulse rounded-lg bg-surface-subtle" />
+                  <div className="p-3">
+                    <ListSkeleton rows={3} compact label="Loading notifications" />
                   </div>
                 ) : notificationsQuery.isError ? (
                   <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">

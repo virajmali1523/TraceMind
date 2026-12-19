@@ -4,6 +4,7 @@ import * as React from 'react';
 import { Map as MapLibreMap, Marker, NavigationControl, Popup } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MapPin } from 'lucide-react';
+import { MapSkeleton } from '@/components/ui/skeleton-presets';
 import { WEB_ENV } from '@/config/env';
 
 export function SiteMapPreview({
@@ -18,6 +19,7 @@ export function SiteMapPreview({
   geofenceRadiusM: number;
 }) {
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const [mapLoaded, setMapLoaded] = React.useState(false);
   const [mapError, setMapError] = React.useState(false);
 
   React.useEffect(() => {
@@ -38,6 +40,10 @@ export function SiteMapPreview({
         .setLngLat([longitude, latitude])
         .setPopup(new Popup({ offset: 18 }).setText(`${label} (${geofenceRadiusM}m)`))
         .addTo(map);
+
+      map.on('load', () => {
+        setMapLoaded(true);
+      });
 
       map.on('error', () => {
         setMapError(true);
@@ -67,7 +73,14 @@ export function SiteMapPreview({
           {longitude.toFixed(4)}).
         </div>
       ) : (
-        <div ref={containerRef} className="h-52 w-full" />
+        <div className="relative h-52 w-full">
+          {!mapLoaded ? (
+            <div className="absolute inset-0 z-10">
+              <MapSkeleton heightClass="h-52" />
+            </div>
+          ) : null}
+          <div ref={containerRef} className="h-52 w-full" aria-label={`Map for ${label}`} />
+        </div>
       )}
     </div>
   );

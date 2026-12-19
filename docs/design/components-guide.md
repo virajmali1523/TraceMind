@@ -1,6 +1,6 @@
 # TraceMind — Design System & Shared Components Guide
 
-This guide documents the TraceMind frontend design tokens, accessible typography, semantic color system, number formatting utilities, and reusable UI primitives established in **Phase 2C.3.1**.
+This guide documents the TraceMind frontend design tokens, accessible typography, semantic color system, number formatting utilities, reusable UI primitives, and global shimmer loading system established across **Phase 2C.3.1** and **Phase 2C.3.3A**. See [loading-state-system.md](./loading-state-system.md) for route loading boundaries and TanStack Query conventions.
 
 ---
 
@@ -40,6 +40,9 @@ Defined in [apps/web/src/app/globals.css](../../apps/web/src/app/globals.css) an
 | `--tm-text` | `foreground` | `#1e242b` | Primary body copy and headings (`15.6:1` on `#ffffff`) |
 | `--tm-muted` | `muted` | `#5c6773` | Captions, metadata, helper labels (`5.7:1` on `#ffffff`) |
 | `--tm-disabled` | `disabled` | `#94a3b8` | Disabled iconography and muted borders |
+| `--tm-skeleton-base` | — | `#e9edf1` | Neutral skeleton surface fill (`tm-shimmer` & `tm-shimmer-static`) |
+| `--tm-skeleton-highlight` | — | `#f5f7f9` | Subtle horizontal shimmer highlight sweep |
+| `--tm-skeleton-duration` | — | `1.7s` | CSS `@keyframes tm-shimmer` cycle duration (`prefers-reduced-motion` disables) |
 
 ### Accessible Semantic Tokens
 
@@ -88,9 +91,11 @@ Always import `CHART_COLORS`, `CHART_AXIS_TICK`, `CHART_AXIS_TICK_COMPACT`, `CHA
 | **`Select`** | [select.tsx](../../apps/web/src/components/ui/select.tsx) | Accessible custom `combobox`/`listbox` dropdown accepting `options: SelectOption[]`, `label`, `error`, `hint`, `loading`, `emptyLabel`, full keyboard navigation (`ArrowUp`, `ArrowDown`, `Home`, `End`, `Enter`, `Escape`, `Tab`), and non-truncating multiline dropdown options. |
 | **`Label`** | [label.tsx](../../apps/web/src/components/ui/label.tsx) | Consistent uppercase label styling with optional `required?: boolean` indicator (`*`). |
 | **`Card`** | [card.tsx](../../apps/web/src/components/ui/card.tsx) | Includes `min-w-0` by default to prevent flex/grid overflow on mobile viewports (`390px`). |
-| **`DataTable`** | [data-table.tsx](../../apps/web/src/components/ui/data-table.tsx) | Semantic `<th scope="col">`, column `align` (`left`/`right`/`center` with `tabular-nums`), optional `onRowClick` (safely ignoring interactive child elements), and optional `pagination` footer. |
+| **`DataTable`** | [data-table.tsx](../../apps/web/src/components/ui/data-table.tsx) | Semantic `<th scope="col">`, column `align` (`left`/`right`/`center` with `tabular-nums`), `isLoading` (matched `TableSkeleton`), `isFetching` (retains rows + top shimmer bar), optional `onRowClick` (safely ignoring interactive child elements), and optional `pagination` footer. |
 | **`Modal`** | [dialog.tsx](../../apps/web/src/components/ui/dialog.tsx) | Neutral slate backdrop (`bg-foreground/45`), `document.body.style.overflow` scroll lock, focus trap + `Escape` handling, `max-h-[90vh]` scroll container, `sm:max-w-lg` drawer width. |
-| **`States`** | [states.tsx](../../apps/web/src/components/ui/states.tsx) | `EmptyState`, `ErrorState`, `InlineErrorBanner` (`role="alert"`), `PageSkeleton`, and `TableSkeleton`. |
+| **`Skeleton`** | [skeleton.tsx](../../apps/web/src/components/ui/skeleton.tsx) | Neutral CSS shimmer (`tm-shimmer` / `animate={false}` -> `tm-shimmer-static`), `width`, `height`, `radius` (`sm`/`md`/`lg`/`full`), `variant` (`rect`/`text`/`circle`/`card`), plus `TextSkeleton`, `AvatarSkeleton`, `ButtonSkeleton`. |
+| **`SkeletonPresets`** | [skeleton-presets.tsx](../../apps/web/src/components/ui/skeleton-presets.tsx) | Layout-matched presets: `PageHeaderSkeleton`, `KpiCardSkeleton`, `ChartSkeleton`, `FilterBarSkeleton`, `FormSkeleton`, `ListSkeleton`, `MapSkeleton`, `DetailDrawerSkeleton`, `DashboardSkeleton`, `HierarchySkeleton`, `ConversationListSkeleton`, `MessageHistorySkeleton`, `ReportPreviewSkeleton`, `AnalyticsSectionSkeleton`, `IntelligenceWorkspaceSkeleton`, `SettingsSkeleton`. |
+| **`States`** | [states.tsx](../../apps/web/src/components/ui/states.tsx) | `EmptyState`, `ErrorState`, `InlineErrorBanner` (`role="alert"`), `PageSkeleton` (`aria-busy="true"`), and semantic `TableSkeleton` (supports `headers`, `headerClasses`, `rows`, `columns`). |
 | **`ToastProvider`** | [toast.tsx](../../apps/web/src/components/ui/toast.tsx) | Positioned `top-right` (`top-20 right-4`) to avoid overlapping bottom-right table actions; supports `success`, `error`, `warning`, `info` tones; `32x32` dismiss button; extended `7000ms` retention for errors. |
 
 ---
@@ -102,3 +107,4 @@ Always import `CHART_COLORS`, `CHART_AXIS_TICK`, `CHART_AXIS_TICK_COMPACT`, `CHA
 - Unformatted raw KPI integers (`{count}`) — use `formatCount`, `formatDecimal`, or `formatPercentage` paired with `tabular-nums`.
 - Unlabelled search or date inputs — always associate `<Label htmlFor="...">` or pass explicit `aria-label`.
 - `bg-primary/40` modal overlays — always use `<Modal>` (neutral slate scrim `bg-foreground/45`).
+- Plain `"Loading..."` strings, generic ad-hoc `animate-pulse` blocks, `0`-valued placeholder KPI cards during initial fetches, or `<PageSkeleton />` inside detail drawers/modals — always adopt layout-matched primitives from [skeleton.tsx](../../apps/web/src/components/ui/skeleton.tsx) and [skeleton-presets.tsx](../../apps/web/src/components/ui/skeleton-presets.tsx).

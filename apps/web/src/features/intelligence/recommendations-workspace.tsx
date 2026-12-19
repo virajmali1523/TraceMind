@@ -44,7 +44,12 @@ import { useAuth } from '@/providers/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
-import { EmptyState, ErrorState, PageSkeleton } from '@/components/ui/states';
+import {
+  DetailDrawerSkeleton,
+  IntelligenceWorkspaceSkeleton,
+  ListSkeleton,
+} from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 
 const PRIORITY_BADGE: Record<RecommendationPriority, 'outline' | 'warning' | 'danger'> = {
@@ -238,8 +243,8 @@ export function RecommendationsWorkspace({
   const orgOptions = filtersQuery.data?.organizations ?? [];
   const teamOptions = filtersQuery.data?.teams ?? [];
 
-  if (overviewQuery.isLoading && listQuery.isLoading) {
-    return <PageSkeleton />;
+  if (overviewQuery.isLoading && listQuery.isLoading && !overview && !listQuery.data) {
+    return <IntelligenceWorkspaceSkeleton mode="recommendations" />;
   }
 
   if (listQuery.isError) {
@@ -435,7 +440,16 @@ export function RecommendationsWorkspace({
       </div>
 
       {/* Main Split View */}
-      {items.length === 0 ? (
+      {listQuery.isLoading ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <ListSkeleton rows={4} label="Loading recommendations" />
+          </div>
+          <div className="lg:col-span-7">
+            <DetailDrawerSkeleton sections={3} />
+          </div>
+        </div>
+      ) : items.length === 0 ? (
         <EmptyState
           title="No operational recommendations found"
           description="Run an evaluation or adjust filters to inspect advisory recommendations."
@@ -504,7 +518,11 @@ export function RecommendationsWorkspace({
 
           {/* Right Detail Panel */}
           <div className="lg:col-span-7">
-            {selectedRec ? (
+            {detailQuery.isLoading && !selectedRec ? (
+              <div className="rounded-xl border border-border bg-surface p-5">
+                <DetailDrawerSkeleton sections={3} />
+              </div>
+            ) : selectedRec ? (
               <div className="space-y-4 rounded-xl border border-border bg-surface p-5 shadow-xs">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
                   <div className="space-y-1.5">
@@ -786,7 +804,7 @@ export function RecommendationsWorkspace({
       >
         <div className="space-y-2 text-xs">
           {runsQuery.isLoading ? (
-            <p className="text-muted">Loading run history...</p>
+            <ListSkeleton rows={3} compact label="Loading run history" />
           ) : (runsQuery.data ?? []).length === 0 ? (
             <p className="text-muted">No recommendation evaluation runs recorded yet.</p>
           ) : (

@@ -286,6 +286,7 @@ export default function WorkforcePage() {
         data={users}
         rowKey={(row) => row.id}
         isLoading={usersQuery.isLoading}
+        isFetching={usersQuery.isFetching}
         emptyTitle={isTeamLeader ? 'No employees assigned to your team' : 'No workforce records'}
         emptyDescription={
           isTeamLeader

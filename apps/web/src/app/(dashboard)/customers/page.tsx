@@ -10,7 +10,8 @@ import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { DetailDrawerSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { SiteMapPreview } from '@/components/maps/site-map-preview';
 import { ApiClientError } from '@/lib/api-client';
@@ -242,6 +243,7 @@ export default function CustomersPage() {
         data={customersQuery.data?.items ?? []}
         rowKey={(row) => row.id}
         isLoading={customersQuery.isLoading}
+        isFetching={customersQuery.isFetching}
         emptyTitle="No customers added yet"
         emptyDescription="Add your first customer site with GPS coordinates and geofence radius."
       />
@@ -359,7 +361,7 @@ export default function CustomersPage() {
         description={detailQuery.data?.companyName ?? 'Geolocation & operational history'}
       >
         {detailQuery.isLoading ? (
-          <PageSkeleton />
+          <DetailDrawerSkeleton showMap sections={2} />
         ) : detailQuery.data ? (
           <div className="space-y-5">
             {detailQuery.data.latitude !== null &&

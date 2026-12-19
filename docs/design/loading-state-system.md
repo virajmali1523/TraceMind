@@ -1,0 +1,93 @@
+# TraceMind — Global Skeleton Shimmer & Loading State System
+
+Established in **Phase 2C.3.3A**, this document defines the reusable CSS shimmer primitives, layout-matched skeleton presets, Next.js App Router `loading.tsx` boundaries, and TanStack Query loading conventions used across the TraceMind web application.
+
+---
+
+## 1. Design Tokens & Neutral Shimmer CSS
+
+Defined in [apps/web/src/app/globals.css](../../apps/web/src/app/globals.css):
+
+| Token / Utility | Value | Purpose |
+| :--- | :--- | :--- |
+| `--tm-skeleton-base` | `#e9edf1` | Neutral cool-slate skeleton base matching `--tm-surface-subtle` and `#e2e6ea` borders |
+| `--tm-skeleton-highlight` | `#f5f7f9` | Soft moving sweep highlight (never Deep Crimson `#98272a`) |
+| `--tm-skeleton-duration` | `1.7s` | Continuous linear horizontal sweep cadence (`@keyframes tm-shimmer`) |
+| `--tm-skeleton-radius` | `0.5rem` | Default placeholder corner radius |
+| `.tm-shimmer` | CSS gradient + `background-size: 200% 100%` | GPU-friendly `background-position` shimmer sweep without JS timers |
+| `.tm-shimmer-static` | Solid `--tm-skeleton-base` | Opt-out / reduced-motion static placeholder fill |
+
+Under `@media (prefers-reduced-motion: reduce)`, `.tm-shimmer` sets `animation: none` and renders cleanly in `--tm-skeleton-base`.
+
+---
+
+## 2. Reusable Skeleton Primitives
+
+Source: [apps/web/src/components/ui/skeleton.tsx](../../apps/web/src/components/ui/skeleton.tsx)
+
+- **`<Skeleton />`**: Accepts `width?: string | number`, `height?: string | number`, `radius?: 'sm' | 'md' | 'lg' | 'full'`, `variant?: 'rect' | 'text' | 'circle' | 'card'`, `animate?: boolean`, `aria-hidden="true"`, `pointer-events-none`, and `select-none`.
+- **`<TextSkeleton />`**: Renders stacked `lines` of text placeholders (`lastLineWidth` defaults to `w-2/3`).
+- **`<AvatarSkeleton />`**: Circular avatar placeholder (`sm` = `32px`, `md` = `40px`, `lg` = `48px`).
+- **`<ButtonSkeleton />`**: Button-height placeholder matching standard CTA height (`sm`, `md`, `lg`).
+
+---
+
+## 3. Shared Layout & Section Presets
+
+Source: [apps/web/src/components/ui/skeleton-presets.tsx](../../apps/web/src/components/ui/skeleton-presets.tsx) and [apps/web/src/components/ui/states.tsx](../../apps/web/src/components/ui/states.tsx)
+
+| Preset | Purpose |
+| :--- | :--- |
+| `PageHeaderSkeleton` | Page title, subtitle, and optional primary CTA placeholder |
+| `KpiCardSkeleton` | Responsive KPI stat card grid (with optional `compact` mode and configurable `columnsClass`) |
+| `ChartSkeleton` | Card header + vertical bar-profile shimmer matching Recharts panels |
+| `FilterBarSkeleton` | Multi-column filter input grid placeholder |
+| `FormSkeleton` | Form field label + control rows + submit CTA |
+| `ListSkeleton` | Repeating notification, schedule, rule, recommendation, or workflow run items |
+| `MapSkeleton` | Non-interactive MapLibre viewport overlay cleared on `map.on('load')` |
+| `DetailDrawerSkeleton` | Structured modal/drawer field summary + description blocks (replaces inappropriate full-page skeletons inside drawers) |
+| `TableSkeleton` | Semantic `<th scope="col">` table skeleton accepting `headers`, `headerClasses`, `rows`, `columns`, `aria-busy="true"`, and `sr-only` loading label |
+| `DashboardSkeleton` | Role dashboard KPI grid, summary cards, and quick-action block |
+| `HierarchySkeleton` | Multi-team collapsible hierarchy groups and agent cards |
+| `ConversationListSkeleton` | Ask TraceMind thread sidebar placeholder |
+| `MessageHistorySkeleton` | Alternating user/assistant chat bubble placeholders |
+| `ReportPreviewSkeleton` | Briefing and AI Report detail/section preview pane |
+| `AnalyticsSectionSkeleton` | Analytics KPI cards + charts + table breakdown per active tab |
+| `IntelligenceWorkspaceSkeleton` | Mode-matched workspace skeletons (`chat`, `briefings`, `anomalies`, `recommendations`, `reports`) |
+| `SettingsSkeleton` | Profile/security cards + optional Super Admin/Admin audit trail table |
+
+---
+
+## 4. App Router `loading.tsx` Boundaries
+
+Dedicated `loading.tsx` files inside `apps/web/src/app/(dashboard)/` render inside `<AppShell>` so the persistent Sidebar and Header stay mounted during route transitions:
+
+- [apps/web/src/app/(dashboard)/loading.tsx](../../apps/web/src/app/(dashboard)/loading.tsx): Default table-workspace boundary covering `/platform/organizations`, `/platform/users`, `/workforce`, `/customers`, and `/assignments`.
+- [apps/web/src/app/(dashboard)/dashboard/loading.tsx](../../apps/web/src/app/(dashboard)/dashboard/loading.tsx)
+- [apps/web/src/app/(dashboard)/hierarchy/loading.tsx](../../apps/web/src/app/(dashboard)/hierarchy/loading.tsx)
+- [apps/web/src/app/(dashboard)/attendance/loading.tsx](../../apps/web/src/app/(dashboard)/attendance/loading.tsx)
+- [apps/web/src/app/(dashboard)/visits/loading.tsx](../../apps/web/src/app/(dashboard)/visits/loading.tsx)
+- [apps/web/src/app/(dashboard)/analytics/loading.tsx](../../apps/web/src/app/(dashboard)/analytics/loading.tsx)
+- [apps/web/src/app/(dashboard)/intelligence/loading.tsx](../../apps/web/src/app/(dashboard)/intelligence/loading.tsx)
+- [apps/web/src/app/(dashboard)/settings/loading.tsx](../../apps/web/src/app/(dashboard)/settings/loading.tsx)
+
+In addition, [apps/web/src/app/(dashboard)/intelligence/page.tsx](../../apps/web/src/app/(dashboard)/intelligence/page.tsx) binds `IntelligenceWorkspaceSkeleton` as the `next/dynamic` loading fallback for each lazily loaded intelligence module (`chat`, `briefings`, `anomalies`, `recommendations`, `reports`) and wraps `<main>` content in `<Suspense>`.
+
+---
+
+## 5. TanStack Query & State Lifecycle Rules
+
+Configured globally in [apps/web/src/providers/app-providers.tsx](../../apps/web/src/providers/app-providers.tsx) (`staleTime: 30_000`, `retry: 1`, `refetchOnWindowFocus: false`):
+
+1. **Initial Load (`isLoading && !data`)**: Render the layout-matched skeleton (`TableSkeleton`, `KpiCardSkeleton`, `AnalyticsSectionSkeleton`, `DetailDrawerSkeleton`, etc.). Never display placeholder `0` counts before initial data resolves.
+2. **Disabled / Conditional Queries**: Never gate skeletons on `isPending` alone; TanStack Query v5 marks disabled queries (`enabled: false`) as `isPending: true, isFetching: false`, whereas `isLoading` is strictly `isPending && isFetching`.
+3. **Background Refetch (`isFetching && !isLoading`)**: Preserve rendered rows/metrics to prevent jarring table flashes or scroll jumps; pass `isFetching` to `<DataTable />` to show the thin top shimmer activity bar (`role="progressbar"`) and `aria-busy="true"`.
+4. **Empty vs Loading Separation**: `<DataTable />` renders `<EmptyState />` strictly when `!isLoading && !isFetching && data.length === 0`.
+5. **Error Handling**: Initial fetch failures render `<ErrorState />` (with `Retry`), while refetch/filter errors preserve prior loaded context where appropriate and surface `<InlineErrorBanner />` (`role="alert"`).
+6. **Tenant & Role Cache Isolation**: Do not use cross-scope `placeholderData` across organization/team/role switches; logout clears the React Query client cache.
+
+---
+
+## 6. Mandatory Screen Redesign Synchronization Rule
+
+Whenever any remaining Phase 2C.3 screen layout (**Steps 4–19** of `phase-2c3-implementation-roadmap.md`) is modified, the engineer **must** simultaneously update and visually verify its matching skeleton preset and route `loading.tsx` boundary so loaded geometry and loading skeletons never drift.

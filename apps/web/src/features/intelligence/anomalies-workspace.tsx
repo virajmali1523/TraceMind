@@ -49,7 +49,12 @@ import { useAuth } from '@/providers/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
-import { EmptyState, ErrorState, PageSkeleton } from '@/components/ui/states';
+import {
+  DetailDrawerSkeleton,
+  IntelligenceWorkspaceSkeleton,
+  ListSkeleton,
+} from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 
 const SEVERITY_BADGE: Record<AnomalySeverity, 'outline' | 'warning' | 'danger'> = {
@@ -299,8 +304,8 @@ export function AnomaliesWorkspace({
 
   const ov = overviewQuery.data;
 
-  if (overviewQuery.isLoading || listQuery.isLoading) {
-    return <PageSkeleton />;
+  if (overviewQuery.isLoading && listQuery.isLoading && !ov && !listQuery.data) {
+    return <IntelligenceWorkspaceSkeleton mode="anomalies" />;
   }
 
   if (overviewQuery.isError || listQuery.isError) {
@@ -510,7 +515,11 @@ export function AnomaliesWorkspace({
           </div>
 
           <div className="flex-1 divide-y divide-border/70 overflow-y-auto">
-            {anomalyList.length === 0 ? (
+            {listQuery.isLoading ? (
+              <div className="p-3">
+                <ListSkeleton rows={5} label="Loading anomalies" />
+              </div>
+            ) : anomalyList.length === 0 ? (
               <div className="p-6 text-center text-xs text-muted">
                 No operational anomalies matched the selected filters.
               </div>
@@ -589,7 +598,7 @@ export function AnomaliesWorkspace({
               description="Select a detected operational anomaly on the left or trigger an authorized detection run."
             />
           ) : detailQuery.isLoading ? (
-            <PageSkeleton />
+            <DetailDrawerSkeleton sections={3} />
           ) : detailQuery.isError || !detailQuery.data ? (
             <ErrorState
               description={
@@ -635,7 +644,7 @@ export function AnomaliesWorkspace({
       >
         <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1 text-xs">
           {rulesQuery.isLoading ? (
-            <PageSkeleton />
+            <ListSkeleton rows={4} label="Loading anomaly rules" />
           ) : (
             (rulesQuery.data ?? []).map((rule) => (
               <RuleConfigCard
@@ -659,7 +668,7 @@ export function AnomaliesWorkspace({
       >
         <div className="max-h-[65vh] space-y-2.5 overflow-y-auto text-xs">
           {runsQuery.isLoading ? (
-            <PageSkeleton />
+            <ListSkeleton rows={4} label="Loading detection runs" />
           ) : (runsQuery.data?.length ?? 0) === 0 ? (
             <p className="py-6 text-center text-muted">No anomaly evaluation runs recorded yet.</p>
           ) : (

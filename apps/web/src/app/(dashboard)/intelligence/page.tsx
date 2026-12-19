@@ -4,30 +4,30 @@ import * as React from 'react';
 import dynamic from 'next/dynamic';
 import { FileBarChart2, FileText, Lightbulb, ShieldAlert, Sparkles } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { PageSkeleton } from '@/components/ui/states';
+import { IntelligenceWorkspaceSkeleton } from '@/components/ui/skeleton-presets';
 
 const AskTraceMindWorkspace = dynamic(
   () => import('@/features/intelligence/ask-tracemind-workspace').then((m) => m.AskTraceMindWorkspace),
-  { loading: () => <PageSkeleton /> },
+  { loading: () => <IntelligenceWorkspaceSkeleton mode="chat" /> },
 );
 const BriefingsWorkspace = dynamic(
   () => import('@/features/intelligence/briefings-workspace').then((m) => m.BriefingsWorkspace),
-  { loading: () => <PageSkeleton /> },
+  { loading: () => <IntelligenceWorkspaceSkeleton mode="briefings" /> },
 );
 const AnomaliesWorkspace = dynamic(
   () => import('@/features/intelligence/anomalies-workspace').then((m) => m.AnomaliesWorkspace),
-  { loading: () => <PageSkeleton /> },
+  { loading: () => <IntelligenceWorkspaceSkeleton mode="anomalies" /> },
 );
 const RecommendationsWorkspace = dynamic(
   () =>
     import('@/features/intelligence/recommendations-workspace').then(
       (m) => m.RecommendationsWorkspace,
     ),
-  { loading: () => <PageSkeleton /> },
+  { loading: () => <IntelligenceWorkspaceSkeleton mode="recommendations" /> },
 );
 const ReportsWorkspace = dynamic(
   () => import('@/features/intelligence/reports-workspace').then((m) => m.ReportsWorkspace),
-  { loading: () => <PageSkeleton /> },
+  { loading: () => <IntelligenceWorkspaceSkeleton mode="reports" /> },
 );
 
 type IntelligenceTab = 'chat' | 'briefings' | 'anomalies' | 'recommendations' | 'reports';
@@ -165,7 +165,7 @@ function IntelligenceHubInner() {
 
 export default function IntelligencePage() {
   return (
-    <React.Suspense fallback={<PageSkeleton />}>
+    <React.Suspense fallback={<IntelligenceWorkspaceSkeleton mode="chat" />}>
       <IntelligenceHubInner />
     </React.Suspense>
   );

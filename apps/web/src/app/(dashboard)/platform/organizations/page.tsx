@@ -184,6 +184,7 @@ export default function PlatformOrganizationsPage() {
         data={orgsQuery.data?.items ?? []}
         rowKey={(row) => row.id}
         isLoading={orgsQuery.isLoading}
+        isFetching={orgsQuery.isFetching}
         emptyTitle="No client organizations"
         emptyDescription="Provision your first client organization to begin."
       />

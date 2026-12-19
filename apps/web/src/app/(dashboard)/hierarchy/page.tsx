@@ -16,7 +16,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Modal } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { EmptyState, ErrorState, PageSkeleton } from '@/components/ui/states';
+import { HierarchySkeleton } from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { ApiClientError } from '@/lib/api-client';
 import { useAuth } from '@/providers/auth-provider';
@@ -75,8 +76,8 @@ export default function HierarchyPage() {
 
   const activeQuery = isSuperAdmin ? platformQuery : orgQuery;
 
-  if (activeQuery.isLoading) {
-    return <PageSkeleton />;
+  if (activeQuery.isLoading && !activeQuery.data) {
+    return <HierarchySkeleton />;
   }
 
   if (activeQuery.isError) {

@@ -83,21 +83,81 @@ export function InlineErrorBanner({
   );
 }
 
-export function TableSkeleton({ rows = 5 }: { rows?: number }) {
+export function TableSkeleton({
+  rows = 6,
+  columns = 5,
+  headers,
+  headerClasses,
+  label = 'Loading table records',
+}: {
+  rows?: number;
+  columns?: number;
+  headers?: string[];
+  headerClasses?: string[];
+  label?: string;
+}) {
+  const columnCount = headers ? headers.length : columns;
+
   return (
-    <div className="min-w-0 space-y-2 rounded-xl border border-border bg-surface p-4">
-      <Skeleton className="h-9 w-full" />
-      {Array.from({ length: rows }).map((_, idx) => (
-        <Skeleton key={idx} className="h-11 w-full" />
-      ))}
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-[var(--tm-shadow-sm)]"
+    >
+      <span className="sr-only">{label}</span>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="border-b border-border bg-surface-subtle/70 text-xs font-semibold uppercase tracking-wider text-muted">
+            <tr>
+              {headers
+                ? headers.map((hdr, idx) => (
+                    <th
+                      key={`${hdr}-${idx}`}
+                      scope="col"
+                      className={`px-4 py-3 ${headerClasses?.[idx] ?? ''}`}
+                    >
+                      {hdr}
+                    </th>
+                  ))
+                : Array.from({ length: columnCount }).map((_, idx) => (
+                    <th key={idx} scope="col" className="px-4 py-3">
+                      <Skeleton className="h-3.5 w-20" />
+                    </th>
+                  ))}
+            </tr>
+          </thead>
+          <tbody aria-hidden="true" className="divide-y divide-border">
+            {Array.from({ length: rows }).map((_, rowIdx) => (
+              <tr key={rowIdx}>
+                {Array.from({ length: columnCount }).map((__, colIdx) => (
+                  <td key={colIdx} className="px-4 py-3.5">
+                    {colIdx === 0 ? (
+                      <div className="space-y-1.5">
+                        <Skeleton className="h-4 w-36" />
+                        <Skeleton className="h-3 w-24" />
+                      </div>
+                    ) : colIdx === columnCount - 1 ? (
+                      <Skeleton className="h-7 w-20 rounded-md" />
+                    ) : (
+                      <Skeleton className="h-4 w-24" />
+                    )}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
-export function PageSkeleton() {
+export function PageSkeleton({ label = 'Loading workspace' }: { label?: string } = {}) {
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div role="status" aria-busy="true" aria-label={label} className="space-y-6">
+      <span className="sr-only">{label}</span>
+      <div aria-hidden="true" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {Array.from({ length: 4 }).map((_, idx) => (
           <Card key={idx}>
             <CardContent className="space-y-3 pt-5">
@@ -108,7 +168,7 @@ export function PageSkeleton() {
           </Card>
         ))}
       </div>
-      <Card>
+      <Card aria-hidden="true">
         <CardContent className="space-y-3 pt-5">
           <Skeleton className="h-5 w-48" />
           <Skeleton className="h-40 w-full" />

@@ -25,7 +25,9 @@ import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { Skeleton } from '@/components/ui/skeleton';
+import { DetailDrawerSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { ApiClientError } from '@/lib/api-client';
 import { useAuth } from '@/providers/auth-provider';
@@ -129,7 +131,9 @@ function EvidencePreviewItem({
           </a>
         )
       ) : (
-        <p className="mt-2 text-[11px] text-muted">Loading encrypted evidence...</p>
+        <div role="status" aria-busy="true" aria-label="Loading evidence preview" className="mt-2">
+          <Skeleton className="h-40 w-full rounded-md" />
+        </div>
       )}
     </div>
   );
@@ -550,6 +554,7 @@ export default function VisitsPage() {
         data={visits}
         rowKey={(row) => row.id}
         isLoading={visitsQuery.isLoading}
+        isFetching={visitsQuery.isFetching}
         emptyTitle="No customer visits recorded"
         emptyDescription="Visits appear automatically when field employees check in at customer sites from the mobile app."
       />
@@ -592,7 +597,7 @@ export default function VisitsPage() {
         }
       >
         {detailQuery.isLoading ? (
-          <PageSkeleton />
+          <DetailDrawerSkeleton sections={3} showMap />
         ) : activeDetail ? (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center gap-2">

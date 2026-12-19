@@ -41,7 +41,12 @@ import { useAuth } from '@/providers/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
-import { EmptyState, ErrorState, PageSkeleton } from '@/components/ui/states';
+import {
+  IntelligenceWorkspaceSkeleton,
+  ListSkeleton,
+  ReportPreviewSkeleton,
+} from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 
 const REPORT_TYPE_LABELS: Record<IntelligenceReportType, string> = {
@@ -296,8 +301,8 @@ export function ReportsWorkspace({
   const orgOptions = filtersQuery.data?.organizations ?? [];
   const teamOptions = filtersQuery.data?.teams ?? [];
 
-  if (listQuery.isLoading) {
-    return <PageSkeleton />;
+  if (listQuery.isLoading && !listQuery.data) {
+    return <IntelligenceWorkspaceSkeleton mode="reports" />;
   }
   if (listQuery.isError) {
     return (
@@ -532,7 +537,9 @@ export function ReportsWorkspace({
 
           {/* Report Preview */}
           <div className="lg:col-span-8">
-            {activeReport ? (
+            {detailQuery.isLoading && !activeReport ? (
+              <ReportPreviewSkeleton />
+            ) : activeReport ? (
               <div className="space-y-4 rounded-xl border border-border bg-surface p-5 shadow-xs">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
                   <div>
@@ -779,7 +786,9 @@ export function ReportsWorkspace({
           </div>
 
           <div className="space-y-2">
-            {(schedulesQuery.data ?? []).map((sc) => (
+            {schedulesQuery.isLoading ? (
+              <ListSkeleton rows={2} compact label="Loading report schedules" />
+            ) : (schedulesQuery.data ?? []).map((sc) => (
               <div
                 key={sc.id}
                 className="flex items-center justify-between rounded-lg border border-border bg-background p-2.5"

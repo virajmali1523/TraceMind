@@ -48,7 +48,12 @@ import { useAuth } from '@/providers/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
-import { EmptyState, ErrorState, PageSkeleton } from '@/components/ui/states';
+import {
+  IntelligenceWorkspaceSkeleton,
+  ListSkeleton,
+  ReportPreviewSkeleton,
+} from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 
 const WEEKDAYS = [
@@ -290,8 +295,8 @@ export function BriefingsWorkspace({
   const organizations = filtersQuery.data?.organizations ?? [];
   const teams = filtersQuery.data?.teams ?? [];
 
-  if (briefingsQuery.isLoading) {
-    return <PageSkeleton />;
+  if (briefingsQuery.isLoading && !briefingsQuery.data) {
+    return <IntelligenceWorkspaceSkeleton mode="briefings" />;
   }
 
   if (briefingsQuery.isError) {
@@ -462,7 +467,7 @@ export function BriefingsWorkspace({
             }
           />
         ) : detailQuery.isLoading ? (
-          <PageSkeleton />
+          <ReportPreviewSkeleton />
         ) : detailQuery.isError || !selected ? (
           <ErrorState
             description={
@@ -824,7 +829,7 @@ export function BriefingsWorkspace({
           <div className="space-y-2">
             <h3 className="font-semibold text-foreground">Configured Schedules</h3>
             {schedulesQuery.isLoading ? (
-              <p className="text-muted">Loading schedules...</p>
+              <ListSkeleton rows={3} compact label="Loading schedules" />
             ) : (schedulesQuery.data?.length ?? 0) === 0 ? (
               <p className="rounded-lg border border-dashed border-border p-3 text-center text-muted">
                 No automated briefing schedules configured yet.

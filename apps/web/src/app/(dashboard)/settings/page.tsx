@@ -10,7 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { SettingsSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { ApiClientError } from '@/lib/api-client';
 import { AIAdminPanel } from '@/features/intelligence/ai-admin-panel';
@@ -76,8 +77,8 @@ export default function SettingsPage() {
     },
   });
 
-  if (isOrgAdmin && orgQuery.isLoading) {
-    return <PageSkeleton />;
+  if (isOrgAdmin && orgQuery.isLoading && !orgQuery.data) {
+    return <SettingsSkeleton isAdmin />;
   }
 
   if (auditQuery.isError) {
@@ -258,6 +259,7 @@ export default function SettingsPage() {
           data={auditQuery.data?.items ?? []}
           rowKey={(row) => row.id}
           isLoading={auditQuery.isLoading}
+          isFetching={auditQuery.isFetching}
           emptyTitle="No audit events recorded yet"
           emptyDescription="Authentication, settings, and operational changes appear here automatically."
         />

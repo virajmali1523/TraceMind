@@ -23,7 +23,8 @@ import { ApiClientError } from '@/lib/api-client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/dialog';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { IntelligenceWorkspaceSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import { ConversationSidebar } from './conversation-sidebar';
 import { FilterContextBar } from './filter-context-bar';
@@ -338,8 +339,8 @@ export function AskTraceMindWorkspace({
     }
   };
 
-  if (statusQuery.isLoading) {
-    return <PageSkeleton />;
+  if (statusQuery.isLoading && !statusQuery.data) {
+    return <IntelligenceWorkspaceSkeleton mode="chat" />;
   }
 
   if (statusQuery.isError) {
@@ -449,6 +450,7 @@ export function AskTraceMindWorkspace({
         <MessageList
           role={role}
           messages={messages}
+          isLoadingHistory={Boolean(activeConversationId && detailQuery.isLoading && !streamMessages)}
           streamingContent={streamingContent}
           activeTools={activeTools}
           isStreaming={isStreaming}

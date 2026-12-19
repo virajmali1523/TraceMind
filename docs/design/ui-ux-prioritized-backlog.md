@@ -7,7 +7,8 @@
 - **P3**: Minor visual polish / micro-copy enhancement.
 
 **Classification**: Issues `UX-001`–`UX-008` carried & verified from Phase 2C.1; `UX-009`–`UX-032` newly identified during Phase 2C.2 (`24` new issues; `32` total).
-**Phase 2C.3.1–2C.3.3 Tracking**: Updated after Step 3 (Authentication Screen Redesign: `/login`, `/register`, `/forgot-password`, `/reset-password`). Full page redesigns (`Steps 4–19`) remain intentionally `Pending` or `Partially Resolved`.
+**Phase 2C.3.1–2C.3.3A Tracking**: Updated after Step 3A (Global Skeleton Shimmer & Loading Experience across all `(dashboard)` routes, drawers, maps, Analytics tabs, Intelligence workspaces, Settings audit table, and Header notifications). Documented loading foundation in [loading-state-system.md](./loading-state-system.md) and [components-guide.md](./components-guide.md). Full page redesigns (`Steps 4–19`) remain intentionally `Pending` or `Partially Resolved`.
+**Regression Baseline Note**: Legacy `apps/web/tests/e2e/auth-and-intelligence.spec.ts` targets an unprovisioned `:3010` fixture harness (`/tmp/tracemind-e2e-fixtures.json`) and was not run; all `2C.3.x` shell, auth, and loading E2E suites run against live `:3000` / `:4000` (`tracemind_db`).
 
 ---
 

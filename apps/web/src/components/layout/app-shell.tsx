@@ -3,7 +3,7 @@
 import * as React from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { SystemRole } from '@tracemind/shared-types';
-import { PageSkeleton } from '@/components/ui/states';
+import { DashboardSkeleton } from '@/components/ui/skeleton-presets';
 import { getContentWidthClass } from '@/lib/navigation';
 import { useAuth } from '@/providers/auth-provider';
 import { Header } from './header';
@@ -90,7 +90,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen bg-background p-6 lg:p-10">
         <div className={getContentWidthClass(pathname)}>
-          <PageSkeleton />
+          <DashboardSkeleton />
         </div>
       </div>
     );

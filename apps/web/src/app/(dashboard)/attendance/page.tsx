@@ -11,7 +11,8 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { DetailDrawerSkeleton, KpiCardSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { ApiClientError } from '@/lib/api-client';
 import { useAuth } from '@/providers/auth-provider';
 import { type AttendanceRecord, operationsService } from '@/services/operations.service';
@@ -252,48 +253,52 @@ export default function AttendancePage() {
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription className="text-xs font-semibold uppercase">
-              Matching Records
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold text-primary">{meta?.total ?? 0}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription className="text-xs font-semibold uppercase">
-              Present (Page)
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold text-success">{presentCount}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription className="text-xs font-semibold uppercase">
-              Late (Page)
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold text-warning">{lateCount}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardDescription className="text-xs font-semibold uppercase">
-              Active Shifts (Page)
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-2xl font-bold text-primary">{activeShiftCount}</p>
-          </CardContent>
-        </Card>
-      </div>
+      {attendanceQuery.isLoading && !attendanceQuery.data ? (
+        <KpiCardSkeleton count={4} columnsClass="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" compact />
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription className="text-xs font-semibold uppercase">
+                Matching Records
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold tabular-nums text-primary">{meta?.total ?? 0}</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription className="text-xs font-semibold uppercase">
+                Present (Page)
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold tabular-nums text-success-text">{presentCount}</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription className="text-xs font-semibold uppercase">
+                Late (Page)
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold tabular-nums text-warning-text">{lateCount}</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-1">
+              <CardDescription className="text-xs font-semibold uppercase">
+                Active Shifts (Page)
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold tabular-nums text-primary">{activeShiftCount}</p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
         <div className="relative lg:col-span-2">
@@ -424,6 +429,7 @@ export default function AttendancePage() {
         data={records}
         rowKey={(row) => row.id}
         isLoading={attendanceQuery.isLoading}
+        isFetching={attendanceQuery.isFetching}
         emptyTitle="No attendance records found"
         emptyDescription="Attendance records appear automatically when field employees punch in and punch out from the mobile application."
       />
@@ -470,7 +476,7 @@ export default function AttendancePage() {
         }
       >
         {detailQuery.isLoading ? (
-          <PageSkeleton />
+          <DetailDrawerSkeleton sections={2} showMap />
         ) : detailQuery.data ? (
           <div className="space-y-5">
             <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 p-3">

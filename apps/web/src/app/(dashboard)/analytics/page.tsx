@@ -12,7 +12,8 @@ import {
   Users,
 } from 'lucide-react';
 import { SystemRole } from '@tracemind/shared-types';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { AnalyticsSectionSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import {
   AnalyticsFiltersBar,
@@ -189,7 +190,9 @@ export default function AnalyticsPage() {
 
     switch (activeTab) {
       case 'overview':
-        if (overviewQuery.isLoading) return <PageSkeleton />;
+        if (overviewQuery.isLoading && !overviewQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={8} charts={2} />;
+        }
         if (overviewQuery.isError) {
           return (
             <ErrorState
@@ -211,7 +214,9 @@ export default function AnalyticsPage() {
         ) : null;
 
       case 'attendance':
-        if (attendanceQuery.isLoading) return <PageSkeleton />;
+        if (attendanceQuery.isLoading && !attendanceQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={2} hasTable />;
+        }
         if (attendanceQuery.isError) {
           return (
             <ErrorState
@@ -229,7 +234,9 @@ export default function AnalyticsPage() {
         ) : null;
 
       case 'visits':
-        if (visitsQuery.isLoading) return <PageSkeleton />;
+        if (visitsQuery.isLoading && !visitsQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={2} hasTable />;
+        }
         if (visitsQuery.isError) {
           return (
             <ErrorState
@@ -245,7 +252,9 @@ export default function AnalyticsPage() {
         return visitsQuery.data ? <VisitsAnalyticsTab data={visitsQuery.data} /> : null;
 
       case 'assignments':
-        if (assignmentsQuery.isLoading) return <PageSkeleton />;
+        if (assignmentsQuery.isLoading && !assignmentsQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={2} hasTable />;
+        }
         if (assignmentsQuery.isError) {
           return (
             <ErrorState
@@ -263,7 +272,9 @@ export default function AnalyticsPage() {
         ) : null;
 
       case 'workforce':
-        if (workforceQuery.isLoading) return <PageSkeleton />;
+        if (workforceQuery.isLoading && !workforceQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={1} hasTable />;
+        }
         if (workforceQuery.isError) {
           return (
             <ErrorState
@@ -281,7 +292,9 @@ export default function AnalyticsPage() {
         ) : null;
 
       case 'customers':
-        if (customersQuery.isLoading) return <PageSkeleton />;
+        if (customersQuery.isLoading && !customersQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={1} hasTable />;
+        }
         if (customersQuery.isError) {
           return (
             <ErrorState
@@ -299,7 +312,9 @@ export default function AnalyticsPage() {
         ) : null;
 
       case 'platform':
-        if (platformQuery.isLoading) return <PageSkeleton />;
+        if (platformQuery.isLoading && !platformQuery.data) {
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={2} hasTable />;
+        }
         if (platformQuery.isError) {
           return (
             <ErrorState

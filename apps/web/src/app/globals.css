@@ -41,6 +41,12 @@
   --tm-shadow-xs: 0 1px 1px 0 rgb(30 36 43 / 0.04);
   --tm-shadow-sm: 0 1px 2px 0 rgb(30 36 43 / 0.05);
   --tm-shadow-md: 0 4px 12px -2px rgb(30 36 43 / 0.08);
+
+  /* Skeleton Shimmer Tokens */
+  --tm-skeleton-base: #e9edf1;
+  --tm-skeleton-highlight: #f5f7f9;
+  --tm-skeleton-duration: 1.7s;
+  --tm-skeleton-radius: 0.5rem;
 }
 
 @theme inline {
@@ -86,4 +92,36 @@ body {
   color: var(--tm-text);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+}
+
+@keyframes tm-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.tm-shimmer {
+  background-color: var(--tm-skeleton-base);
+  background-image: linear-gradient(
+    90deg,
+    var(--tm-skeleton-base) 0%,
+    var(--tm-skeleton-highlight) 50%,
+    var(--tm-skeleton-base) 100%
+  );
+  background-size: 200% 100%;
+  animation: tm-shimmer var(--tm-skeleton-duration) linear infinite;
+}
+
+.tm-shimmer-static {
+  background-color: var(--tm-skeleton-base);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tm-shimmer {
+    animation: none;
+    background-image: none;
+  }
 }

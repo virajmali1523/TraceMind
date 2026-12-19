@@ -7,7 +7,8 @@ import { SystemRole } from '@tracemind/shared-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ErrorState, PageSkeleton } from '@/components/ui/states';
+import { SettingsSkeleton } from '@/components/ui/skeleton-presets';
+import { ErrorState } from '@/components/ui/states';
 import { useAuth } from '@/providers/auth-provider';
 import { intelligenceService } from '@/services/intelligence.service';
 import { analyticsService } from '@/services/analytics.service';
@@ -50,8 +51,8 @@ export function AIAdminPanel() {
     return null;
   }
 
-  if (adminQuery.isLoading) {
-    return <PageSkeleton />;
+  if (adminQuery.isLoading && !adminQuery.data) {
+    return <SettingsSkeleton isAdmin />;
   }
 
   if (adminQuery.isError || !adminQuery.data) {

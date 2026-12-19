@@ -117,6 +117,7 @@ export default function PlatformUsersPage() {
         data={usersQuery.data?.items ?? []}
         rowKey={(row) => row.id}
         isLoading={usersQuery.isLoading}
+        isFetching={usersQuery.isFetching}
         emptyTitle="No matching users"
         emptyDescription="Try clearing filters or search keywords."
       />

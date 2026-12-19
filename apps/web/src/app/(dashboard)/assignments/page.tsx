@@ -280,6 +280,7 @@ export default function AssignmentsPage() {
         data={assignmentsQuery.data?.items ?? []}
         rowKey={(row) => row.id}
         isLoading={assignmentsQuery.isLoading}
+        isFetching={assignmentsQuery.isFetching}
         emptyTitle="No assignments found"
         emptyDescription="Create an assignment to dispatch a field employee to a customer site."
       />

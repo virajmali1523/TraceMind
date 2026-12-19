@@ -21,6 +21,7 @@ import {
 } from '@tracemind/shared-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { MessageHistorySkeleton } from '@/components/ui/skeleton-presets';
 import { SafeMarkdown } from './safe-markdown';
 import { StructuredBlocksView } from './structured-blocks';
 
@@ -66,6 +67,7 @@ const SUGGESTED_QUESTIONS: Record<SystemRole, string[]> = {
 export function MessageList({
   role,
   messages,
+  isLoadingHistory = false,
   streamingContent,
   activeTools,
   isStreaming,
@@ -77,6 +79,7 @@ export function MessageList({
 }: {
   role: SystemRole;
   messages: AIMessageRecord[];
+  isLoadingHistory?: boolean;
   streamingContent: string;
   activeTools: Array<{ tool: string; completed: boolean }>;
   isStreaming: boolean;
@@ -108,6 +111,10 @@ export function MessageList({
       // ignore clipboard errors
     }
   };
+
+  if (isLoadingHistory && messages.length === 0) {
+    return <MessageHistorySkeleton turns={2} />;
+  }
 
   if (messages.length === 0 && !isStreaming) {
     const suggestions = SUGGESTED_QUESTIONS[role] ?? [];

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Button } from './button';
 import { EmptyState } from './states';
-import { Skeleton } from './skeleton';
+import { TableSkeleton } from './states';
 
 export interface DataTableColumn<T> {
   key: string;
@@ -30,6 +30,8 @@ export function DataTable<T>({
   data,
   rowKey,
   isLoading = false,
+  isFetching = false,
+  loadingRows = 6,
   emptyTitle = 'No records found',
   emptyDescription = 'Records created or synced for your organization will appear here.',
   onRowClick,
@@ -39,30 +41,50 @@ export function DataTable<T>({
   data: T[];
   rowKey: (row: T) => string;
   isLoading?: boolean;
+  isFetching?: boolean;
+  loadingRows?: number;
   emptyTitle?: string;
   emptyDescription?: string;
   onRowClick?: (row: T) => void;
   pagination?: DataTablePagination;
 }) {
-  if (isLoading) {
+  if (isLoading && data.length === 0) {
     return (
-      <div className="min-w-0 space-y-2 rounded-xl border border-border bg-surface p-4">
-        <Skeleton className="h-9 w-full" />
-        <Skeleton className="h-11 w-full" />
-        <Skeleton className="h-11 w-full" />
-        <Skeleton className="h-11 w-full" />
-      </div>
+      <TableSkeleton
+        rows={loadingRows}
+        headers={columns.map((c) => c.header)}
+        headerClasses={columns.map((c) => `${alignmentClass(c.align)} ${c.headerClassName ?? c.className ?? ''}`)}
+      />
     );
   }
 
-  if (data.length === 0) {
+  if (!isLoading && !isFetching && data.length === 0) {
     return <EmptyState title={emptyTitle} description={emptyDescription} />;
+  }
+
+  if (data.length === 0 && isFetching) {
+    return (
+      <TableSkeleton
+        rows={loadingRows}
+        headers={columns.map((c) => c.header)}
+        headerClasses={columns.map((c) => `${alignmentClass(c.align)} ${c.headerClassName ?? c.className ?? ''}`)}
+      />
+    );
   }
 
   const totalPages = pagination ? Math.max(1, Math.ceil(pagination.total / pagination.limit)) : 1;
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-[var(--tm-shadow-sm)]">
+    <div
+      aria-busy={isFetching || undefined}
+      className="relative min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-[var(--tm-shadow-sm)]"
+    >
+      {isFetching ? (
+        <div
+          aria-hidden="true"
+          className="tm-shimmer absolute inset-x-0 top-0 z-10 h-0.5"
+        />
+      ) : null}
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-left text-sm">
           <thead className="border-b border-border bg-surface-subtle/70 text-xs font-semibold uppercase tracking-wider text-muted">
@@ -78,7 +100,7 @@ export function DataTable<T>({
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-border">
+          <tbody className={`divide-y divide-border transition-opacity ${isFetching ? 'opacity-70' : ''}`}>
             {data.map((row) => (
               <tr
                 key={rowKey(row)}
