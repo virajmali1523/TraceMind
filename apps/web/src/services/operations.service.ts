@@ -86,10 +86,13 @@ export interface WorkforceUserRecord {
   email: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
   employeeCode?: string | null;
   jobTitle?: string | null;
   status: string;
   lastLoginAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
   role: { id: string; name: string; systemRole: SystemRole };
   organization?: { id: string; name: string; slug: string; isActive: boolean } | null;
   teamMemberships?: Array<{
@@ -117,9 +120,24 @@ export interface PlatformOrganizationRecord {
   industry: string;
   timezone: string;
   subscriptionTier: string;
+  subscriptionStatus?: string;
+  workdayStartHour?: number;
+  workdayEndHour?: number;
+  defaultGeofenceM?: number;
   isActive: boolean;
   createdAt: string;
-  _count: { users: number; teams: number; visits: number };
+  _count: { users: number; teams: number };
+}
+
+export interface PlatformGovernanceSummary {
+  totalOrganizations: number;
+  activeOrganizations: number;
+  suspendedOrganizations: number;
+  totalUsers: number;
+  totalOrgAdmins: number;
+  totalTeamLeaders: number;
+  totalEmployees: number;
+  totalTeams: number;
 }
 
 export interface CustomerRecord {
@@ -207,8 +225,10 @@ export interface AttendanceRecord {
   punchOutAt?: string | null;
   punchInLat?: number | null;
   punchInLng?: number | null;
+  punchInAccuracyM?: number | null;
   punchOutLat?: number | null;
   punchOutLng?: number | null;
+  punchOutAccuracyM?: number | null;
   totalMinutes?: number | null;
   notes?: string | null;
   organization?: { id: string; name: string; slug: string; timezone?: string } | null;
@@ -219,6 +239,7 @@ export interface AttendanceRecord {
     email: string;
     employeeCode?: string | null;
     jobTitle?: string | null;
+    role?: { systemRole: SystemRole } | null;
     teamMemberships?: Array<{
       team: {
         id: string;
@@ -227,7 +248,28 @@ export interface AttendanceRecord {
         leader?: { id: string; firstName: string; lastName: string } | null;
       };
     }>;
+    ledTeams?: Array<{
+      id: string;
+      name: string;
+      region?: string | null;
+    }>;
   };
+}
+
+export interface MyTodayAttendanceResponse {
+  dateKey: string;
+  timezone: string;
+  workdayStartHour: number;
+  workdayEndHour: number;
+  record: AttendanceRecord | null;
+}
+
+export interface AttendancePunchPayload {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  locationTimestamp?: string;
+  notes?: string;
 }
 
 export interface VisitEvidenceMetadata {
@@ -311,14 +353,24 @@ export const operationsService = {
     const qs = organizationId ? `?organizationId=${encodeURIComponent(organizationId)}` : '';
     return apiRequest<OrganizationHierarchyNode>(`/organizations/hierarchy${qs}`);
   },
-  getUsers(params?: { page?: number; limit?: number; search?: string; role?: SystemRole }) {
+  getUsers(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    role?: SystemRole;
+    sortOrder?: 'asc' | 'desc';
+  }) {
     const sp = new URLSearchParams();
     if (params?.page) sp.set('page', String(params.page));
     if (params?.limit) sp.set('limit', String(params.limit));
     if (params?.search) sp.set('search', params.search);
     if (params?.role) sp.set('role', params.role);
+    if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
     const qs = sp.toString() ? `?${sp.toString()}` : '';
     return apiRequest<PaginatedResult<WorkforceUserRecord>>(`/users${qs}`);
+  },
+  getUserDetail(userId: string) {
+    return apiRequest<WorkforceUserRecord>(`/users/${userId}`);
   },
   createUser(input: CreateWorkforceUserInput) {
     return apiRequest<WorkforceUserRecord>('/users', {
@@ -350,10 +402,28 @@ export const operationsService = {
       },
     );
   },
-  getPlatformOrganizations(search?: string) {
-    const qs = search ? `?limit=50&search=${encodeURIComponent(search)}` : '?limit=50';
+  getPlatformGovernanceSummary() {
+    return apiRequest<PlatformGovernanceSummary>('/platform/analytics');
+  },
+  getPlatformOrganizations(
+    searchOrParams?:
+      | string
+      | { page?: number; limit?: number; search?: string; sortOrder?: 'asc' | 'desc' },
+  ) {
+    const params =
+      typeof searchOrParams === 'string'
+        ? { search: searchOrParams }
+        : (searchOrParams ?? {});
+    const sp = new URLSearchParams({
+      page: String(params.page ?? 1),
+      limit: String(params.limit ?? 50),
+      sortOrder: params.sortOrder ?? 'desc',
+    });
+    if (params.search?.trim()) {
+      sp.set('search', params.search.trim());
+    }
     return apiRequest<PaginatedResult<PlatformOrganizationRecord>>(
-      `/platform/organizations${qs}`,
+      `/platform/organizations?${sp.toString()}`,
     );
   },
   createPlatformOrganization(input: {
@@ -365,13 +435,16 @@ export const operationsService = {
     adminEmail: string;
     adminPassword: string;
   }) {
-    return apiRequest('/platform/organizations', {
+    return apiRequest<{
+      organization: PlatformOrganizationRecord;
+      adminUser: { id: string; email: string; firstName: string; lastName: string };
+    }>('/platform/organizations', {
       method: 'POST',
       body: JSON.stringify(input),
     });
   },
   updateOrganizationStatus(organizationId: string, isActive: boolean) {
-    return apiRequest<{ id: string; isActive: boolean }>(
+    return apiRequest<{ id: string; name?: string; slug?: string; isActive: boolean }>(
       `/platform/organizations/${organizationId}/status`,
       {
         method: 'PATCH',
@@ -379,11 +452,22 @@ export const operationsService = {
       },
     );
   },
-  getPlatformUsers(params?: { organizationId?: string; role?: SystemRole; search?: string }) {
-    const sp = new URLSearchParams({ limit: '50' });
+  getPlatformUsers(params?: {
+    page?: number;
+    limit?: number;
+    organizationId?: string;
+    role?: SystemRole;
+    search?: string;
+    sortOrder?: 'asc' | 'desc';
+  }) {
+    const sp = new URLSearchParams({
+      page: String(params?.page ?? 1),
+      limit: String(params?.limit ?? 50),
+      sortOrder: params?.sortOrder ?? 'desc',
+    });
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
     if (params?.role) sp.set('role', params.role);
-    if (params?.search) sp.set('search', params.search);
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
     return apiRequest<PaginatedResult<WorkforceUserRecord>>(`/platform/users?${sp.toString()}`);
   },
   getPlatformHierarchy() {
@@ -455,6 +539,8 @@ export const operationsService = {
     teamId?: string;
     userId?: string;
     organizationId?: string;
+    scope?: 'team' | 'self' | 'all';
+    role?: SystemRole | '';
     search?: string;
   }) {
     const sp = new URLSearchParams();
@@ -466,11 +552,28 @@ export const operationsService = {
     if (params?.teamId) sp.set('teamId', params.teamId);
     if (params?.userId) sp.set('userId', params.userId);
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
+    if (params?.scope) sp.set('scope', params.scope);
+    if (params?.role) sp.set('role', params.role);
     if (params?.search) sp.set('search', params.search);
     return apiRequest<PaginatedResult<AttendanceRecord>>(`/attendance?${sp.toString()}`);
   },
+  getMyTodayAttendance() {
+    return apiRequest<MyTodayAttendanceResponse>('/attendance/me/today');
+  },
   getAttendanceDetail(id: string) {
     return apiRequest<AttendanceRecord>(`/attendance/${id}`);
+  },
+  punchIn(payload: AttendancePunchPayload) {
+    return apiRequest<AttendanceRecord>('/attendance/punch-in', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  punchOut(payload: AttendancePunchPayload) {
+    return apiRequest<AttendanceRecord>('/attendance/punch-out', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
   getVisits(params?: {
     page?: number;

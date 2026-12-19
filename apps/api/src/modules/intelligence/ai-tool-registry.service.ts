@@ -87,7 +87,6 @@ export class AIToolRegistryService {
     const defaultTimeoutMs = this.configService.get<number>('intelligence.toolTimeoutMs', 8000);
 
     const webManagerRoles = [
-      SystemRole.SUPER_ADMIN,
       SystemRole.ORGANIZATION_ADMIN,
       SystemRole.TEAM_LEADER,
     ] as const;
@@ -176,9 +175,9 @@ export class AIToolRegistryService {
       {
         name: 'get_platform_analytics',
         description:
-          'Retrieve platform-wide organization counts, growth, and cross-organization comparisons (Super Admin only).',
-        allowedRoles: [SystemRole.SUPER_ADMIN],
-        requiredPermissions: [PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.PLATFORM_ANALYTICS_READ],
+          'Restricted platform governance telemetry is not exposed through operational Ask TraceMind AI tools.',
+        allowedRoles: [],
+        requiredPermissions: [PERMISSIONS.PLATFORM_ANALYTICS_READ, PERMISSIONS.ANALYTICS_READ],
         argsSchema: baseAnalyticsArgsSchema,
         maxResponseBytes: defaultMaxBytes,
         timeoutMs: defaultTimeoutMs,
@@ -330,11 +329,11 @@ export class AIToolRegistryService {
   }
 
   private canActorAccessTool(actor: AuthenticatedUser, tool: AIToolDefinition): boolean {
-    if (!tool.allowedRoles.includes(actor.role)) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
       return false;
     }
-    if (actor.role === SystemRole.SUPER_ADMIN) {
-      return true;
+    if (!tool.allowedRoles.includes(actor.role)) {
+      return false;
     }
     return tool.requiredPermissions.every((perm) => actor.permissions.includes(perm));
   }

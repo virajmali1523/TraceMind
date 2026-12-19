@@ -1,8 +1,9 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarClock, Clock, Eye, MapPin, Search } from 'lucide-react';
+import { CalendarClock, Clock, Eye, MapPin, Search, ShieldCheck, Users } from 'lucide-react';
 import { AttendanceStatus, SystemRole } from '@tracemind/shared-types';
 import { SiteMapPreview } from '@/components/maps/site-map-preview';
 import { Badge } from '@/components/ui/badge';
@@ -13,9 +14,12 @@ import { Modal } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { DetailDrawerSkeleton, KpiCardSkeleton } from '@/components/ui/skeleton-presets';
 import { ErrorState } from '@/components/ui/states';
+import { MyAttendanceCard } from '@/features/dashboard/my-attendance-card';
 import { ApiClientError } from '@/lib/api-client';
+import { formatCount } from '@/lib/format';
 import { useAuth } from '@/providers/auth-provider';
 import { type AttendanceRecord, operationsService } from '@/services/operations.service';
+import AttendanceLoading from './loading';
 
 const ATTENDANCE_BADGE: Record<AttendanceStatus, 'success' | 'warning' | 'danger' | 'secondary'> = {
   [AttendanceStatus.PRESENT]: 'success',
@@ -36,10 +40,28 @@ function formatTime(iso?: string | null): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export default function AttendancePage() {
+function formatRoleLabel(role?: SystemRole | null): string {
+  if (role === SystemRole.TEAM_LEADER) return 'Team Leader';
+  if (role === SystemRole.FIELD_AGENT) return 'Field Agent';
+  return 'Employee';
+}
+
+function resolveEmployeeTeams(user: AttendanceRecord['user']): string {
+  const memberTeams = (user.teamMemberships ?? []).map((tm) => tm.team.name);
+  const led = (user.ledTeams ?? []).map((t) => t.name);
+  const merged = Array.from(new Set([...memberTeams, ...led].filter(Boolean)));
+  return merged.join(', ');
+}
+
+function AttendanceWorkspace() {
   const { user } = useAuth();
-  const isSuperAdmin = user?.role === SystemRole.SUPER_ADMIN;
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const isOrgAdmin = user?.role === SystemRole.ORGANIZATION_ADMIN;
+  const isTeamLeader = user?.role === SystemRole.TEAM_LEADER;
+
+  const tlTab: 'team' | 'self' =
+    isTeamLeader && searchParams.get('view') === 'self' ? 'self' : 'team';
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
@@ -48,57 +70,78 @@ export default function AttendancePage() {
   const [startDate, setStartDate] = React.useState('');
   const [endDate, setEndDate] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<AttendanceStatus | ''>('');
+  const [roleFilter, setRoleFilter] = React.useState<SystemRole | ''>('');
   const [teamId, setTeamId] = React.useState('');
   const [userId, setUserId] = React.useState('');
-  const [orgId, setOrgId] = React.useState('');
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+
+  const handleSelectTlTab = (tab: 'team' | 'self') => {
+    setPage(1);
+    setSearch('');
+    setTeamId('');
+    setUserId('');
+    router.replace(tab === 'self' ? '/attendance?view=self' : '/attendance?view=team');
+  };
+
+  const effectiveScope: 'self' | 'team' | undefined = isTeamLeader ? tlTab : undefined;
 
   const attendanceQuery = useQuery({
     queryKey: [
       'attendance',
+      user?.id,
       user?.role,
       user?.organizationId,
+      effectiveScope,
       page,
       search,
       startDate,
       endDate,
       statusFilter,
+      roleFilter,
       teamId,
       userId,
-      orgId,
     ],
     queryFn: () =>
       operationsService.getAttendance({
         page,
         limit: 20,
-        search: search.trim() || undefined,
+        search: effectiveScope === 'self' ? undefined : search.trim() || undefined,
         startDate: startDate || undefined,
         endDate: endDate || undefined,
         status: statusFilter,
-        teamId: teamId || undefined,
-        userId: userId || undefined,
-        organizationId: isSuperAdmin ? orgId || undefined : undefined,
+        teamId: effectiveScope === 'self' ? undefined : teamId || undefined,
+        userId: effectiveScope === 'self' ? undefined : userId || undefined,
+        scope: effectiveScope,
+        role: isOrgAdmin ? roleFilter || undefined : undefined,
       }),
-    enabled: Boolean(user),
+    enabled: Boolean(user && user.role !== SystemRole.SUPER_ADMIN),
   });
 
   const teamsQuery = useQuery({
     queryKey: ['attendance-teams', user?.organizationId],
     queryFn: () => operationsService.getTeams(50),
-    enabled: Boolean(user) && isOrgAdmin,
+    enabled: Boolean(user && isOrgAdmin),
   });
 
   const employeesQuery = useQuery({
-    queryKey: ['attendance-employees', user?.organizationId],
-    queryFn: () => operationsService.getUsers({ limit: 50, role: SystemRole.FIELD_AGENT }),
-    enabled: Boolean(user) && !isSuperAdmin,
+    queryKey: ['attendance-employees', user?.organizationId, user?.role, roleFilter],
+    queryFn: () =>
+      operationsService.getUsers({
+        limit: 100,
+        ...(isOrgAdmin && roleFilter ? { role: roleFilter } : {}),
+      }),
+    enabled: Boolean(user && (isOrgAdmin || (isTeamLeader && tlTab === 'team'))),
   });
 
-  const orgsQuery = useQuery({
-    queryKey: ['attendance-orgs'],
-    queryFn: () => operationsService.getPlatformOrganizations(),
-    enabled: isSuperAdmin,
-  });
+  const eligibleFilterUsers = React.useMemo(
+    () =>
+      (employeesQuery.data?.items ?? []).filter(
+        (u) =>
+          u.role.systemRole === SystemRole.TEAM_LEADER ||
+          u.role.systemRole === SystemRole.FIELD_AGENT,
+      ),
+    [employeesQuery.data?.items],
+  );
 
   const detailQuery = useQuery({
     queryKey: ['attendance-detail', selectedId],
@@ -126,19 +169,25 @@ export default function AttendancePage() {
       key: 'employee',
       header: 'Employee',
       render: (row) => {
-        const team = row.user.teamMemberships?.[0]?.team;
+        const teamLabel = resolveEmployeeTeams(row.user);
+        const roleCode = row.user.role?.systemRole;
         return (
-          <div>
-            <p className="font-semibold text-foreground">
-              {row.user.firstName} {row.user.lastName}
-            </p>
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="font-semibold text-foreground">
+                {row.user.firstName} {row.user.lastName}
+              </p>
+              <Badge
+                variant={roleCode === SystemRole.TEAM_LEADER ? 'default' : 'outline'}
+                className="text-[10px]"
+              >
+                {formatRoleLabel(roleCode)}
+              </Badge>
+            </div>
             <p className="text-xs text-muted">
               {row.user.employeeCode || row.user.email}
-              {team ? ` • ${team.name}` : ''}
+              {teamLabel ? ` • ${teamLabel}` : ''}
             </p>
-            {isSuperAdmin && row.organization ? (
-              <p className="text-[11px] text-secondary">{row.organization.name}</p>
-            ) : null}
           </div>
         );
       },
@@ -165,7 +214,11 @@ export default function AttendancePage() {
           <p className="text-xs font-medium text-foreground">{formatTime(row.punchInAt)}</p>
           <p className="text-[11px] text-muted">
             {row.punchInLat !== null && row.punchInLat !== undefined
-              ? `${row.punchInLat.toFixed(4)}, ${row.punchInLng?.toFixed(4)}`
+              ? `${row.punchInLat.toFixed(4)}, ${row.punchInLng?.toFixed(4)}${
+                  row.punchInAccuracyM !== null && row.punchInAccuracyM !== undefined
+                    ? ` (±${Math.round(row.punchInAccuracyM)}m)`
+                    : ''
+                }`
               : 'No coordinates'}
           </p>
         </div>
@@ -179,7 +232,11 @@ export default function AttendancePage() {
           <p className="text-xs font-medium text-foreground">{formatTime(row.punchOutAt)}</p>
           <p className="text-[11px] text-muted">
             {row.punchOutLat !== null && row.punchOutLat !== undefined
-              ? `${row.punchOutLat.toFixed(4)}, ${row.punchOutLng?.toFixed(4)}`
+              ? `${row.punchOutLat.toFixed(4)}, ${row.punchOutLng?.toFixed(4)}${
+                  row.punchOutAccuracyM !== null && row.punchOutAccuracyM !== undefined
+                    ? ` (±${Math.round(row.punchOutAccuracyM)}m)`
+                    : ''
+                }`
               : '—'}
           </p>
         </div>
@@ -189,7 +246,7 @@ export default function AttendancePage() {
       key: 'duration',
       header: 'Duration',
       render: (row) => (
-        <span className="text-xs font-semibold text-foreground">
+        <span className="text-xs font-semibold tabular-nums text-foreground">
           {formatDuration(row.totalMinutes)}
         </span>
       ),
@@ -199,27 +256,31 @@ export default function AttendancePage() {
       header: 'Details',
       render: (row) => (
         <Button size="sm" variant="outline" onClick={() => setSelectedId(row.id)}>
-          <Eye className="h-3.5 w-3.5" />
+          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
           Inspect
         </Button>
       ),
     },
   ];
 
+  const hasActiveFilters = Boolean(
+    startDate || endDate || statusFilter || roleFilter || teamId || userId || search,
+  );
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-primary">Attendance Management</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Attendance Management</h1>
           <p className="mt-1 text-sm text-muted">
-            {isSuperAdmin
-              ? 'Platform-wide employee attendance telemetry across client organizations.'
-              : user?.role === SystemRole.TEAM_LEADER
-                ? 'Daily punch-in, punch-out, and shift durations for your assigned team.'
-                : 'Organization-wide daily attendance records captured from field mobile devices.'}
+            {isTeamLeader
+              ? tlTab === 'self'
+                ? 'Your personal daily attendance records with browser location capture.'
+                : 'Daily attendance, shift timestamps, and durations for assigned team Field Agents.'
+              : 'Organization-wide daily attendance across Team Leaders (web) and Field Agents (mobile).'}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -229,10 +290,10 @@ export default function AttendancePage() {
               setEndDate(todayIso);
             }}
           >
-            <CalendarClock className="h-3.5 w-3.5" />
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
             Today
           </Button>
-          {(startDate || endDate || statusFilter || teamId || userId || orgId || search) ? (
+          {hasActiveFilters ? (
             <Button
               size="sm"
               variant="ghost"
@@ -242,9 +303,9 @@ export default function AttendancePage() {
                 setStartDate('');
                 setEndDate('');
                 setStatusFilter('');
+                setRoleFilter('');
                 setTeamId('');
                 setUserId('');
-                setOrgId('');
               }}
             >
               Reset Filters
@@ -252,6 +313,49 @@ export default function AttendancePage() {
           ) : null}
         </div>
       </div>
+
+      {isTeamLeader ? (
+        <div className="space-y-4">
+          <div
+            role="tablist"
+            aria-label="Attendance scope views"
+            className="inline-flex rounded-xl border border-border bg-surface-subtle p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tlTab === 'team'}
+              onClick={() => handleSelectTlTab('team')}
+              data-testid="attendance-tab-team"
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+                tlTab === 'team'
+                  ? 'bg-surface text-primary shadow-sm'
+                  : 'text-muted hover:text-foreground'
+              }`}
+            >
+              <Users className="h-4 w-4" aria-hidden="true" />
+              Team Attendance
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tlTab === 'self'}
+              onClick={() => handleSelectTlTab('self')}
+              data-testid="attendance-tab-self"
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+                tlTab === 'self'
+                  ? 'bg-surface text-primary shadow-sm'
+                  : 'text-muted hover:text-foreground'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              My Attendance
+            </button>
+          </div>
+
+          {tlTab === 'self' ? <MyAttendanceCard showHistoryLink={false} /> : null}
+        </div>
+      ) : null}
 
       {attendanceQuery.isLoading && !attendanceQuery.data ? (
         <KpiCardSkeleton count={4} columnsClass="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" compact />
@@ -264,7 +368,9 @@ export default function AttendancePage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <p className="text-2xl font-bold tabular-nums text-primary">{meta?.total ?? 0}</p>
+              <p className="text-2xl font-bold tabular-nums text-primary">
+                {formatCount(meta?.total ?? 0)}
+              </p>
             </CardContent>
           </Card>
           <Card>
@@ -301,22 +407,25 @@ export default function AttendancePage() {
       )}
 
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" />
-          <Input
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            aria-label="Search attendance by employee name, code, or email"
-            placeholder="Search employee name, code, or email..."
-            className="pl-9"
-          />
-        </div>
+        {!(isTeamLeader && tlTab === 'self') ? (
+          <div className="relative lg:col-span-2">
+            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" aria-hidden="true" />
+            <Input
+              value={search}
+              onChange={(e) => {
+                setPage(1);
+                setSearch(e.target.value);
+              }}
+              aria-label="Search attendance by employee name, code, or email"
+              placeholder="Search employee name, code, or email..."
+              className="pl-9"
+            />
+          </div>
+        ) : null}
+
         <Input
           type="date"
-          aria-label="Start date"
+          aria-label="From date"
           value={startDate}
           onChange={(e) => {
             setPage(1);
@@ -325,7 +434,7 @@ export default function AttendancePage() {
         />
         <Input
           type="date"
-          aria-label="End date"
+          aria-label="To date"
           value={endDate}
           onChange={(e) => {
             setPage(1);
@@ -339,7 +448,7 @@ export default function AttendancePage() {
             setStatusFilter(e.target.value as AttendanceStatus | '');
           }}
           className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-          aria-label="Filter by status"
+          aria-label="Filter by attendance status"
         >
           <option value="">All Statuses</option>
           {Object.values(AttendanceStatus).map((st) => (
@@ -349,24 +458,44 @@ export default function AttendancePage() {
           ))}
         </select>
 
-        {isSuperAdmin ? (
+        {isOrgAdmin ? (
           <select
-            value={orgId}
+            value={roleFilter}
             onChange={(e) => {
               setPage(1);
-              setOrgId(e.target.value);
+              setUserId('');
+              setRoleFilter(e.target.value as SystemRole | '');
             }}
             className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-            aria-label="Filter by organization"
+            aria-label="Filter by role"
+            data-testid="attendance-role-filter"
           >
-            <option value="">All Organizations</option>
-            {(orgsQuery.data?.items ?? []).map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
+            <option value="">All Eligible Employees</option>
+            <option value={SystemRole.TEAM_LEADER}>Team Leaders</option>
+            <option value={SystemRole.FIELD_AGENT}>Field Agents</option>
+          </select>
+        ) : isTeamLeader && tlTab === 'team' ? (
+          <select
+            value={userId}
+            onChange={(e) => {
+              setPage(1);
+              setUserId(e.target.value);
+            }}
+            className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
+            aria-label="Filter by employee"
+          >
+            <option value="">All Team Employees</option>
+            {eligibleFilterUsers.map((emp) => (
+              <option key={emp.id} value={emp.id}>
+                {emp.firstName} {emp.lastName}
               </option>
             ))}
           </select>
-        ) : isOrgAdmin ? (
+        ) : null}
+      </div>
+
+      {isOrgAdmin ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:max-w-2xl">
           <select
             value={teamId}
             onChange={(e) => {
@@ -383,7 +512,7 @@ export default function AttendancePage() {
               </option>
             ))}
           </select>
-        ) : (
+
           <select
             value={userId}
             onChange={(e) => {
@@ -392,32 +521,12 @@ export default function AttendancePage() {
             }}
             className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
             aria-label="Filter by employee"
-          >
-            <option value="">All Team Employees</option>
-            {(employeesQuery.data?.items ?? []).map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.firstName} {emp.lastName}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-
-      {isOrgAdmin ? (
-        <div className="max-w-xs">
-          <select
-            value={userId}
-            onChange={(e) => {
-              setPage(1);
-              setUserId(e.target.value);
-            }}
-            className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-sm"
-            aria-label="Filter by employee"
+            data-testid="attendance-employee-filter"
           >
             <option value="">All Employees</option>
-            {(employeesQuery.data?.items ?? []).map((emp) => (
+            {eligibleFilterUsers.map((emp) => (
               <option key={emp.id} value={emp.id}>
-                {emp.firstName} {emp.lastName} ({emp.employeeCode || emp.email})
+                {emp.firstName} {emp.lastName} ({formatRoleLabel(emp.role.systemRole)} · {emp.employeeCode || emp.email})
               </option>
             ))}
           </select>
@@ -431,13 +540,17 @@ export default function AttendancePage() {
         isLoading={attendanceQuery.isLoading}
         isFetching={attendanceQuery.isFetching}
         emptyTitle="No attendance records found"
-        emptyDescription="Attendance records appear automatically when field employees punch in and punch out from the mobile application."
+        emptyDescription={
+          isTeamLeader && tlTab === 'self'
+            ? 'Your personal attendance history will appear here once you Punch In from your dashboard or this screen.'
+            : 'Attendance records appear when Team Leaders punch in from the web or Field Agents check in from mobile.'
+        }
       />
 
       {meta && meta.totalPages > 1 ? (
         <div className="flex items-center justify-between border-t border-border pt-4 text-xs text-muted">
           <span>
-            Page {meta.page} of {meta.totalPages} ({meta.total} total)
+            Page {meta.page} of {meta.totalPages} ({formatCount(meta.total)} total)
           </span>
           <div className="flex gap-2">
             <Button
@@ -471,7 +584,7 @@ export default function AttendancePage() {
         }
         description={
           detailQuery.data
-            ? `${new Date(detailQuery.data.attendanceDate).toLocaleDateString()} • ${detailQuery.data.user.email}`
+            ? `${new Date(detailQuery.data.attendanceDate).toLocaleDateString()} • ${formatRoleLabel(detailQuery.data.user.role?.systemRole)} • ${detailQuery.data.user.email}`
             : undefined
         }
       >
@@ -481,14 +594,19 @@ export default function AttendancePage() {
           <div className="space-y-5">
             <div className="flex items-center justify-between rounded-lg border border-border bg-surface-subtle/50 p-3">
               <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-primary" />
+                <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
                 <span className="text-sm font-semibold text-foreground">
                   Duration: {formatDuration(detailQuery.data.totalMinutes)}
                 </span>
               </div>
-              <Badge variant={ATTENDANCE_BADGE[detailQuery.data.status]}>
-                {detailQuery.data.status}
-              </Badge>
+              <div className="flex items-center gap-1.5">
+                <Badge variant="outline">
+                  {formatRoleLabel(detailQuery.data.user.role?.systemRole)}
+                </Badge>
+                <Badge variant={ATTENDANCE_BADGE[detailQuery.data.status]}>
+                  {detailQuery.data.status}
+                </Badge>
+              </div>
             </div>
 
             <div className="space-y-2 rounded-lg border border-border p-3 text-xs">
@@ -509,11 +627,29 @@ export default function AttendancePage() {
                     : 'Shift active'}
                 </span>
               </div>
-              {detailQuery.data.user.teamMemberships?.[0]?.team ? (
+              {resolveEmployeeTeams(detailQuery.data.user) ? (
                 <div className="flex justify-between">
-                  <span className="text-muted">Assigned Team</span>
+                  <span className="text-muted">Team</span>
                   <span className="font-medium text-foreground">
-                    {detailQuery.data.user.teamMemberships[0].team.name}
+                    {resolveEmployeeTeams(detailQuery.data.user)}
+                  </span>
+                </div>
+              ) : null}
+              {detailQuery.data.punchInAccuracyM !== null &&
+              detailQuery.data.punchInAccuracyM !== undefined ? (
+                <div className="flex justify-between">
+                  <span className="text-muted">Punch-In Accuracy</span>
+                  <span className="font-medium text-foreground">
+                    ±{Math.round(detailQuery.data.punchInAccuracyM)}m
+                  </span>
+                </div>
+              ) : null}
+              {detailQuery.data.punchOutAccuracyM !== null &&
+              detailQuery.data.punchOutAccuracyM !== undefined ? (
+                <div className="flex justify-between">
+                  <span className="text-muted">Punch-Out Accuracy</span>
+                  <span className="font-medium text-foreground">
+                    ±{Math.round(detailQuery.data.punchOutAccuracyM)}m
                   </span>
                 </div>
               ) : null}
@@ -537,13 +673,13 @@ export default function AttendancePage() {
                   latitude={detailQuery.data.punchInLat}
                   longitude={detailQuery.data.punchInLng}
                   label="Punch-In Location"
-                  geofenceRadiusM={100}
+                  geofenceRadiusM={Math.max(50, Math.round(detailQuery.data.punchInAccuracyM ?? 100))}
                 />
               </div>
             ) : (
               <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted">
-                <MapPin className="mb-1 h-4 w-4" />
-                No punch-in GPS coordinates recorded.
+                <MapPin className="mb-1 h-4 w-4" aria-hidden="true" />
+                No punch-in location coordinates recorded.
               </div>
             )}
 
@@ -559,7 +695,7 @@ export default function AttendancePage() {
                   latitude={detailQuery.data.punchOutLat}
                   longitude={detailQuery.data.punchOutLng}
                   label="Punch-Out Location"
-                  geofenceRadiusM={100}
+                  geofenceRadiusM={Math.max(50, Math.round(detailQuery.data.punchOutAccuracyM ?? 100))}
                 />
               </div>
             ) : null}
@@ -567,5 +703,13 @@ export default function AttendancePage() {
         ) : null}
       </Modal>
     </div>
+  );
+}
+
+export default function AttendancePage() {
+  return (
+    <React.Suspense fallback={<AttendanceLoading />}>
+      <AttendanceWorkspace />
+    </React.Suspense>
   );
 }

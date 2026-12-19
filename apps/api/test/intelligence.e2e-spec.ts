@@ -472,7 +472,7 @@ describe('Ask TraceMind Conversations, Streaming & Security (e2e)', () => {
     await request(app!.getHttpServer())
       .get(`/api/v1/intelligence/conversations/${convId}`)
       .set('Authorization', `Bearer ${superToken}`)
-      .expect(404);
+      .expect(403);
 
     // Historical conversation from another org denied when user's org changed
     await request(app!.getHttpServer())

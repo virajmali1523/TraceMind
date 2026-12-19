@@ -20,7 +20,11 @@
     "db:seed:enterprise": "tsx --tsconfig tsconfig.json prisma/seed-enterprise.ts",
     "db:seed:enterprise:dry-run": "tsx --tsconfig tsconfig.json prisma/seed-enterprise.ts --dry-run",
     "db:seed:enterprise:verify": "tsx --tsconfig tsconfig.json prisma/enterprise/seed-verify-cli.ts",
-    "db:seed:enterprise:cleanup": "tsx --tsconfig tsconfig.json prisma/enterprise/seed-cleanup.ts"
+    "db:seed:enterprise:cleanup": "tsx --tsconfig tsconfig.json prisma/enterprise/seed-cleanup.ts",
+    "db:seed:enterprise:enrich": "tsx --tsconfig tsconfig.json prisma/seed-enterprise-enrich.ts",
+    "db:seed:enterprise:enrich:dry-run": "tsx --tsconfig tsconfig.json prisma/seed-enterprise-enrich.ts --dry-run",
+    "db:seed:enterprise:enrich:verify": "tsx --tsconfig tsconfig.json prisma/enterprise/enrich-verify-cli.ts",
+    "db:seed:enterprise:enrich:cleanup": "tsx --tsconfig tsconfig.json prisma/enterprise/enrich-cleanup.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1194.0",

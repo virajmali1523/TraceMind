@@ -317,12 +317,20 @@ export async function seedUsersAndRoles(
     });
     createdRoleIds.push(saRole.id);
   }
-  const saPerms = SYSTEM_ROLE_PERMISSIONS[SystemRole.SUPER_ADMIN]
+  const saPermIds = SYSTEM_ROLE_PERMISSIONS[SystemRole.SUPER_ADMIN]
     .map((code) => permissionMap.get(code))
-    .filter((id): id is string => Boolean(id))
-    .map((permissionId) => ({ roleId: saRole.id, permissionId }));
-  if (saPerms.length > 0) {
-    await prisma.rolePermission.createMany({ data: saPerms, skipDuplicates: true });
+    .filter((id): id is string => Boolean(id));
+  await prisma.rolePermission.deleteMany({
+    where: {
+      roleId: saRole.id,
+      ...(saPermIds.length > 0 ? { permissionId: { notIn: saPermIds } } : {}),
+    },
+  });
+  if (saPermIds.length > 0) {
+    await prisma.rolePermission.createMany({
+      data: saPermIds.map((permissionId) => ({ roleId: saRole.id, permissionId })),
+      skipDuplicates: true,
+    });
   }
 
   // Remap super admin roleId to actual DB role id if global role already existed

@@ -31,6 +31,7 @@ export class AssignmentsController {
 
   @Get()
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.ASSIGNMENTS_READ)
   @ApiOperation({ summary: 'List role-scoped field assignments' })
   findAll(@CurrentUser() actor: AuthenticatedUser, @Query() query: AssignmentsQueryDto) {
@@ -39,6 +40,7 @@ export class AssignmentsController {
 
   @Get(':id')
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.ASSIGNMENTS_READ)
   @ApiOperation({ summary: 'Get assignment details scoped to caller role and team' })
   findOne(
@@ -72,6 +74,7 @@ export class AssignmentsController {
 
   @Patch(':id/status')
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.ASSIGNMENTS_READ)
   @ApiOperation({ summary: 'Update assignment lifecycle status (web managers & mobile assignees)' })
   updateStatus(

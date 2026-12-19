@@ -49,7 +49,6 @@ export class PlatformService {
             select: {
               users: { where: { deletedAt: null } },
               teams: { where: { deletedAt: null } },
-              visits: { where: { deletedAt: null } },
             },
           },
         },
@@ -256,6 +255,17 @@ export class PlatformService {
           role: {
             select: { id: true, name: true, systemRole: true },
           },
+          teamMemberships: {
+            select: {
+              team: {
+                select: {
+                  id: true,
+                  name: true,
+                  leader: { select: { id: true, firstName: true, lastName: true, email: true } },
+                },
+              },
+            },
+          },
         },
       }),
       this.prisma.user.count({ where }),
@@ -273,39 +283,53 @@ export class PlatformService {
   }
 
   async getPlatformAnalytics() {
-    const [
-      totalOrganizations,
-      activeOrganizations,
-      totalOrgAdmins,
-      totalTeamLeaders,
-      totalEmployees,
-      totalTeams,
-      totalVisits,
-    ] = await Promise.all([
-      this.prisma.organization.count({ where: { deletedAt: null } }),
-      this.prisma.organization.count({ where: { deletedAt: null, isActive: true } }),
-      this.prisma.user.count({
-        where: { deletedAt: null, role: { systemRole: SystemRole.ORGANIZATION_ADMIN } },
+    const [orgs, users, totalTeams] = await Promise.all([
+      this.prisma.organization.findMany({
+        where: { deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          industry: true,
+          isActive: true,
+          createdAt: true,
+        },
       }),
-      this.prisma.user.count({
-        where: { deletedAt: null, role: { systemRole: SystemRole.TEAM_LEADER } },
-      }),
-      this.prisma.user.count({
-        where: { deletedAt: null, role: { systemRole: SystemRole.FIELD_AGENT } },
+      this.prisma.user.findMany({
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          organizationId: true,
+          status: true,
+          createdAt: true,
+          role: { select: { systemRole: true } },
+        },
       }),
       this.prisma.team.count({ where: { deletedAt: null } }),
-      this.prisma.visit.count({ where: { deletedAt: null } }),
     ]);
+
+    const totalOrganizations = orgs.length;
+    const activeOrganizations = orgs.filter((o) => o.isActive).length;
+    const totalOrgAdmins = users.filter(
+      (u) => u.role.systemRole === SystemRole.ORGANIZATION_ADMIN,
+    ).length;
+    const totalTeamLeaders = users.filter(
+      (u) => u.role.systemRole === SystemRole.TEAM_LEADER,
+    ).length;
+    const totalEmployees = users.filter(
+      (u) => u.role.systemRole === SystemRole.FIELD_AGENT,
+    ).length;
 
     return {
       totalOrganizations,
       activeOrganizations,
       suspendedOrganizations: totalOrganizations - activeOrganizations,
+      totalUsers: users.length,
       totalOrgAdmins,
       totalTeamLeaders,
       totalEmployees,
       totalTeams,
-      totalVisits,
     };
   }
 

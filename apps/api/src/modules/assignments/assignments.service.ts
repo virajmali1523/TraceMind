@@ -27,6 +27,9 @@ export class AssignmentsService {
   ) {}
 
   async findAll(actor: AuthenticatedUser, query: AssignmentsQueryDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access client organization assignments');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
     const skip = (query.page - 1) * query.limit;
 

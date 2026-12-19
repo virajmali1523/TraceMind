@@ -37,23 +37,25 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // Hold initial overview request BEFORE login resolves to /dashboard
-    const releaseOverview = await createDeferredRoute(page, '**/api/v1/analytics/overview');
+    // Hold initial platform governance request BEFORE login resolves to /dashboard
+    const releasePlatform = await createDeferredRoute(page, '**/api/v1/analytics/platform?*');
     await login(page, ACCOUNTS.superAdmin);
 
     const loadingRegion = page.getByRole('status', { name: 'Loading dashboard metrics' });
     await expect(loadingRegion).toBeVisible();
     await expect(page.locator('#main-content').getByText('CLIENT ORGANIZATIONS')).toHaveCount(0);
 
-    await releaseOverview();
+    await releasePlatform();
 
     await expect(
-      page.locator('#main-content').getByText('Client Organizations', { exact: true }),
+      page
+        .getByRole('region', { name: 'Platform governance metrics' })
+        .getByText('Client Organizations', { exact: true }),
     ).toBeVisible();
     await expect(loadingRegion).toHaveCount(0);
 
-    // Failure path on fresh reload: must replace skeleton cleanly with ErrorState + Retry
-    await page.route('**/api/v1/analytics/overview', (route) =>
+    // Failure path on fresh reload when primary dashboard query fails: must render ErrorState + Retry
+    await page.route('**/api/v1/analytics/platform?*', (route) =>
       route.fulfill({
         status: 500,
         contentType: 'application/json',
@@ -67,7 +69,7 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByText('Simulated analytics error')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
-    await page.unroute('**/api/v1/analytics/overview');
+    await page.unroute('**/api/v1/analytics/platform?*');
   });
 
   test('Attendance & Visits loading: header-matched TableSkeleton, EmptyState separation, DrawerSkeleton, and prefers-reduced-motion', async ({
@@ -133,7 +135,7 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await login(page, ACCOUNTS.superAdmin);
+    await login(page, ACCOUNTS.orgAdmin);
     await page.waitForLoadState('networkidle');
 
     const releaseAnalytics = await createDeferredRoute(

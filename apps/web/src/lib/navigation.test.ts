@@ -32,8 +32,18 @@ test('role-based navigation preserves strict permissions and avoids empty or dup
   const saHrefs = getAuthorizedNavItems(SystemRole.SUPER_ADMIN).map((i) => i.href);
   assert.equal(saHrefs.includes('/platform/organizations'), true);
   assert.equal(saHrefs.includes('/platform/users'), true);
+  assert.equal(saHrefs.includes('/hierarchy'), true);
+  assert.equal(saHrefs.includes('/analytics'), true);
   assert.equal(saHrefs.includes('/settings'), true);
+  // SUPER_ADMIN is strictly excluded from private tenant operational routes
+  assert.equal(saHrefs.includes('/workforce'), false);
+  assert.equal(saHrefs.includes('/customers'), false);
+  assert.equal(saHrefs.includes('/assignments'), false);
+  assert.equal(saHrefs.includes('/attendance'), false);
+  assert.equal(saHrefs.includes('/visits'), false);
   assert.equal(saHrefs.includes('/live-tracking'), false);
+  assert.equal(saHrefs.includes('/analytics#activity'), false);
+  assert.equal(saHrefs.includes('/intelligence'), false);
 });
 
 test('isNavItemActive separates /analytics and /analytics#activity cleanly (UX-001)', () => {

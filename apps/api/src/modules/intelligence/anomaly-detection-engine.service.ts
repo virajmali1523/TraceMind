@@ -198,6 +198,8 @@ export class AnomalyDetectionEngineService {
           scheduledAt: true,
           checkedInAt: true,
           checkedOutAt: true,
+          checkInLat: true,
+          checkInLng: true,
           isWithinGeofence: true,
           createdAt: true,
         },
@@ -802,7 +804,12 @@ export class AnomalyDetectionEngineService {
             (v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT),
         );
         if (checked.length < rGeo.minimumSampleSize) continue;
-        const outRows = checked.filter((v) => !v.isWithinGeofence);
+        // Skip visits without coordinates: missing location must never be interpreted as geofence failure
+        const evaluatedChecked = checked.filter(
+          (v) => v.checkInLat !== null && v.checkInLng !== null,
+        );
+        if (evaluatedChecked.length < rGeo.minimumSampleSize) continue;
+        const outRows = evaluatedChecked.filter((v) => !v.isWithinGeofence);
         if (outRows.length >= minOut) {
           const meta = empMap.get(emp.id)!;
           found.push(

@@ -436,7 +436,7 @@ describe('Operational Analytics & Reporting Security (e2e)', () => {
       { secret: process.env.JWT_ACCESS_SECRET },
     );
 
-  it('1. Super Admin accesses platform analytics with UTC scope and can drill down into Org A', async () => {
+  it('1. Super Admin accesses platform governance analytics with UTC scope and is blocked from operational drill-down', async () => {
     const token = await signToken(IDS.superAdmin, null, SystemRole.SUPER_ADMIN, 'viraj@gmail.com');
 
     const platformRes = await request(app!.getHttpServer())
@@ -446,13 +446,12 @@ describe('Operational Analytics & Reporting Security (e2e)', () => {
 
     expect(platformRes.body.data.period.timezoneScope).toBe('PLATFORM_UTC');
     expect(platformRes.body.data.summary.totalOrganizations).toBe(2);
+    expect(platformRes.body.data.organizationComparisons).toBeUndefined();
 
-    const drillDown = await request(app!.getHttpServer())
+    await request(app!.getHttpServer())
       .get(`/api/v1/analytics/executive-overview?preset=today&organizationId=${ORG_A_ID}`)
       .set('Authorization', `Bearer ${token}`)
-      .expect(200);
-
-    expect(drillDown.body.data.period.timezone).toBe('Asia/Kolkata');
+      .expect(403);
   });
 
   it('2. Organization Admin is denied platform analytics and cross-org drill-down', async () => {

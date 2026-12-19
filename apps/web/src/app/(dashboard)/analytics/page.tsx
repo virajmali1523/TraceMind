@@ -34,23 +34,27 @@ import {
   type AnalyticsFilterState,
   type AnalyticsTabKey,
 } from '@/services/analytics.service';
+import { operationsService } from '@/services/operations.service';
 
 export default function AnalyticsPage() {
   const { user } = useAuth();
   const { notify } = useToast();
   const isSuperAdmin = user?.role === SystemRole.SUPER_ADMIN;
 
-  const [activeTab, setActiveTab] = React.useState<AnalyticsTabKey>('overview');
+  const [selectedTab, setSelectedTab] = React.useState<AnalyticsTabKey>('overview');
+  const activeTab: AnalyticsTabKey = isSuperAdmin ? 'platform' : selectedTab;
+  const setActiveTab = setSelectedTab;
   const [filters, setFilters] = React.useState<AnalyticsFilterState>(DEFAULT_ANALYTICS_FILTERS);
   const [isExporting, setIsExporting] = React.useState(false);
 
   React.useEffect(() => {
+    if (isSuperAdmin) return;
     const syncActivityHash = (event?: Event) => {
       const custom = event as CustomEvent<{ hash?: string }> | undefined;
       const effectiveHash =
         typeof custom?.detail?.hash === 'string' ? custom.detail.hash : window.location.hash;
       if (effectiveHash === '#activity') {
-        setActiveTab('overview');
+        setSelectedTab('overview');
         window.requestAnimationFrame(() => {
           document.getElementById('activity')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         });
@@ -63,20 +67,20 @@ export default function AnalyticsPage() {
       window.removeEventListener('hashchange', syncActivityHash);
       window.removeEventListener('tm:hashchange', syncActivityHash);
     };
-  }, []);
+  }, [isSuperAdmin]);
 
   const tabs = React.useMemo(
-    () => [
-      { key: 'overview' as const, label: 'Overview', icon: BarChart3 },
-      { key: 'attendance' as const, label: 'Attendance', icon: CalendarClock },
-      { key: 'visits' as const, label: 'Visits', icon: ClipboardCheck },
-      { key: 'assignments' as const, label: 'Assignments', icon: Briefcase },
-      { key: 'workforce' as const, label: 'Workforce', icon: Users },
-      { key: 'customers' as const, label: 'Customers', icon: Building2 },
-      ...(isSuperAdmin
-        ? [{ key: 'platform' as const, label: 'Platform', icon: Globe }]
-        : []),
-    ],
+    () =>
+      isSuperAdmin
+        ? [{ key: 'platform' as const, label: 'Platform Governance', icon: Globe }]
+        : [
+            { key: 'overview' as const, label: 'Overview', icon: BarChart3 },
+            { key: 'attendance' as const, label: 'Attendance', icon: CalendarClock },
+            { key: 'visits' as const, label: 'Visits', icon: ClipboardCheck },
+            { key: 'assignments' as const, label: 'Assignments', icon: Briefcase },
+            { key: 'workforce' as const, label: 'Workforce', icon: Users },
+            { key: 'customers' as const, label: 'Customers', icon: Building2 },
+          ],
     [isSuperAdmin],
   );
 
@@ -86,49 +90,55 @@ export default function AnalyticsPage() {
   const filterOptionsQuery = useQuery({
     queryKey: ['analytics', 'filters', user?.role, filters.organizationId, filters.teamId],
     queryFn: () => analyticsService.getFilterOptions(filters),
-    enabled: Boolean(user),
+    enabled: Boolean(user) && !isSuperAdmin,
+  });
+
+  const platformOrgsQuery = useQuery({
+    queryKey: ['platform', 'organizations', 'analytics-filter'],
+    queryFn: () => operationsService.getPlatformOrganizations(),
+    enabled: Boolean(user) && isSuperAdmin,
   });
 
   const overviewQuery = useQuery({
     queryKey: ['analytics', 'executive-overview', filters],
     queryFn: () => analyticsService.getExecutiveOverview(filters),
-    enabled: Boolean(user) && filtersValid && activeTab === 'overview',
+    enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'overview',
   });
 
   const activityQuery = useQuery({
     queryKey: ['analytics', 'activity', user?.role, user?.organizationId],
     queryFn: () => analyticsService.getRecentActivity(),
-    enabled: Boolean(user) && activeTab === 'overview',
+    enabled: Boolean(user) && !isSuperAdmin && activeTab === 'overview',
   });
 
   const attendanceQuery = useQuery({
     queryKey: ['analytics', 'attendance', filters],
     queryFn: () => analyticsService.getAttendanceAnalytics(filters),
-    enabled: Boolean(user) && filtersValid && activeTab === 'attendance',
+    enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'attendance',
   });
 
   const visitsQuery = useQuery({
     queryKey: ['analytics', 'visits', filters],
     queryFn: () => analyticsService.getVisitAnalytics(filters),
-    enabled: Boolean(user) && filtersValid && activeTab === 'visits',
+    enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'visits',
   });
 
   const assignmentsQuery = useQuery({
     queryKey: ['analytics', 'assignments', filters],
     queryFn: () => analyticsService.getAssignmentAnalytics(filters),
-    enabled: Boolean(user) && filtersValid && activeTab === 'assignments',
+    enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'assignments',
   });
 
   const workforceQuery = useQuery({
     queryKey: ['analytics', 'workforce', filters],
     queryFn: () => analyticsService.getWorkforcePerformance(filters),
-    enabled: Boolean(user) && filtersValid && activeTab === 'workforce',
+    enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'workforce',
   });
 
   const customersQuery = useQuery({
     queryKey: ['analytics', 'customers', filters],
     queryFn: () => analyticsService.getCustomerAnalytics(filters),
-    enabled: Boolean(user) && filtersValid && activeTab === 'customers',
+    enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'customers',
   });
 
   const platformQuery = useQuery({
@@ -335,28 +345,54 @@ export default function AnalyticsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground">
-          Operational Analytics & Reporting
+          {isSuperAdmin ? 'Platform Governance Analytics' : 'Operational Analytics & Reporting'}
         </h1>
         <p className="mt-1 text-sm text-muted">
           {isSuperAdmin
-            ? 'Platform-wide analytics with organization drill-down and performance comparison.'
+            ? 'Platform-wide organization growth, tenant status distribution, and administrative directory scale.'
             : user.role === SystemRole.TEAM_LEADER
               ? 'Team-scoped attendance, visit verification, assignment, and employee productivity analytics.'
               : 'Organization-wide attendance, customer visit, assignment, and workforce analytics.'}
         </p>
       </div>
 
-      <AnalyticsFiltersBar
-        role={user.role}
-        filters={filters}
-        options={filterOptionsQuery.data}
-        timezone={activeTimezone}
-        timezoneScope={activeTimezoneScope}
-        isExporting={isExporting}
-        onChange={setFilters}
-        onReset={() => setFilters(DEFAULT_ANALYTICS_FILTERS)}
-        onExportCsv={() => void handleExportCsv()}
-      />
+      {isSuperAdmin ? (
+        platformOrgsQuery.data && platformOrgsQuery.data.items.length > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-[var(--tm-shadow-sm)]">
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <Globe className="h-4 w-4 text-primary" aria-hidden="true" />
+              <span>Scope: Platform UTC governance metrics</span>
+            </div>
+            <select
+              aria-label="Filter platform analytics by organization"
+              value={filters.organizationId}
+              onChange={(e) =>
+                setFilters({ ...filters, organizationId: e.target.value })
+              }
+              className="h-9 rounded-lg border border-border-strong bg-surface px-3 text-xs text-foreground"
+            >
+              <option value="">All Client Organizations</option>
+              {platformOrgsQuery.data.items.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null
+      ) : (
+        <AnalyticsFiltersBar
+          role={user.role}
+          filters={filters}
+          options={filterOptionsQuery.data}
+          timezone={activeTimezone}
+          timezoneScope={activeTimezoneScope}
+          isExporting={isExporting}
+          onChange={setFilters}
+          onReset={() => setFilters(DEFAULT_ANALYTICS_FILTERS)}
+          onExportCsv={() => void handleExportCsv()}
+        />
+      )}
 
       <div
         role="tablist"

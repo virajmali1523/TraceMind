@@ -1,9 +1,10 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { AuthenticatedUser } from '@tracemind/shared-types';
+import { AuthenticatedUser, SystemRole } from '@tracemind/shared-types';
 import { AuthorizationScopeService } from '@/common/auth/authorization-scope.service';
 import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
 import { PrismaService } from '@/database/prisma.service';
@@ -19,6 +20,9 @@ export class CustomersService {
   ) {}
 
   async findAll(actor: AuthenticatedUser, query: PaginationQueryDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access client organization customer directories');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
     const skip = (query.page - 1) * query.limit;
     const where = {

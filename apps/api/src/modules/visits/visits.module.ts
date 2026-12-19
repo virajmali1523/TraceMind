@@ -37,6 +37,7 @@ export class VisitsController {
 
   @Get()
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.VISITS_READ)
   @ApiOperation({
     summary:
@@ -48,6 +49,7 @@ export class VisitsController {
 
   @Get(':id')
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.VISITS_READ)
   @ApiOperation({
     summary: 'Get visit details, geofence verification metrics, and evidence metadata',
@@ -98,6 +100,7 @@ export class VisitsController {
 
   @Get(':id/evidences/:evidenceId/file')
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.VISITS_READ)
   @ApiProduces('application/octet-stream')
   @ApiOperation({ summary: 'Securely stream visit evidence file within authorized scope' })

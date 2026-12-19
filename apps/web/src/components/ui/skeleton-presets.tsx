@@ -1,7 +1,9 @@
 import * as React from 'react';
+import { SystemRole } from '@tracemind/shared-types';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { AvatarSkeleton, ButtonSkeleton, Skeleton, TextSkeleton } from '@/components/ui/skeleton';
+import { TableSkeleton } from '@/components/ui/states';
 
 function LoadingRegion({
   label = 'Loading content',
@@ -218,40 +220,127 @@ export function DetailDrawerSkeleton({
   );
 }
 
-export function DashboardSkeleton() {
+export function MyAttendanceCardSkeleton() {
+  return (
+    <Card aria-hidden="true">
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1.5">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-3.5 w-64 max-w-full" />
+        </div>
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-6 w-24 rounded-md" />
+          <ButtonSkeleton width="w-32" />
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="space-y-1.5 rounded-lg border border-border p-3">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-5 w-24" />
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <Skeleton className="h-3.5 w-72 max-w-full" />
+          <Skeleton className="h-4 w-36" />
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DashboardSummaryCardSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <Card aria-hidden="true">
+      <CardHeader className="space-y-1.5 pb-3">
+        <Skeleton className="h-5 w-44" />
+        <Skeleton className="h-3.5 w-60 max-w-full" />
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {Array.from({ length: rows }).map((_, idx) => (
+          <div
+            key={idx}
+            className="flex items-center justify-between border-b border-border/70 pb-2 last:border-b-0 last:pb-0"
+          >
+            <Skeleton className="h-3.5 w-32" />
+            <Skeleton className="h-5 w-14 rounded-md" />
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DashboardFilterStripSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
+    >
+      <Skeleton className="h-4 w-56 max-w-full" />
+      <Skeleton className="h-10 w-full rounded-lg sm:w-44" />
+    </div>
+  );
+}
+
+export function DashboardSkeleton({ role }: { role?: SystemRole } = {}) {
+  const isSuperAdmin = role === SystemRole.SUPER_ADMIN;
+  const isOrgAdmin = role === SystemRole.ORGANIZATION_ADMIN;
+  const isTeamLeader = role === SystemRole.TEAM_LEADER;
+
   return (
     <LoadingRegion label="Loading dashboard metrics" className="space-y-6">
       <PageHeaderSkeleton />
+      <DashboardFilterStripSkeleton />
       <KpiCardSkeleton count={6} columnsClass="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" />
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="space-y-1.5">
-            <Skeleton className="h-5 w-44" />
-            <Skeleton className="h-3.5 w-64 max-w-full" />
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between border-b border-border pb-2 last:border-b-0 last:pb-0"
-              >
-                <Skeleton className="h-3.5 w-28" />
-                <Skeleton className="h-3.5 w-36" />
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="space-y-1.5">
-            <Skeleton className="h-5 w-44" />
-            <Skeleton className="h-3.5 w-56 max-w-full" />
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {Array.from({ length: 3 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-11 w-full rounded-lg" />
-            ))}
-          </CardContent>
-        </Card>
+
+      {isOrgAdmin ? (
+        <>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <ChartSkeleton heightClass="h-72" />
+            <ChartSkeleton heightClass="h-72" />
+          </div>
+          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-4">
+            <DashboardSummaryCardSkeleton rows={7} />
+            <DashboardSummaryCardSkeleton rows={7} />
+            <DashboardSummaryCardSkeleton rows={7} />
+            <DashboardSummaryCardSkeleton rows={7} />
+          </div>
+        </>
+      ) : isTeamLeader ? (
+        <>
+          <MyAttendanceCardSkeleton />
+          <div className="grid gap-6 lg:grid-cols-3">
+            <DashboardSummaryCardSkeleton rows={7} />
+            <DashboardSummaryCardSkeleton rows={7} />
+            <DashboardSummaryCardSkeleton rows={4} />
+          </div>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <ChartSkeleton heightClass="h-72" />
+            <DashboardSummaryCardSkeleton rows={7} />
+          </div>
+        </>
+      ) : isSuperAdmin ? (
+        <>
+          <div className="grid gap-6 lg:grid-cols-2">
+            <ChartSkeleton heightClass="h-72" />
+            <ChartSkeleton heightClass="h-72" />
+          </div>
+          <DashboardSummaryCardSkeleton rows={7} />
+        </>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <ChartSkeleton heightClass="h-72" />
+          <ChartSkeleton heightClass="h-72" />
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-3">
+        <DashboardSummaryCardSkeleton rows={4} />
+        <DashboardSummaryCardSkeleton rows={4} />
+        <DashboardSummaryCardSkeleton rows={4} />
       </div>
     </LoadingRegion>
   );
@@ -260,38 +349,104 @@ export function DashboardSkeleton() {
 export function HierarchySkeleton({ groups = 2 }: { groups?: number }) {
   return (
     <LoadingRegion label="Loading organization hierarchy" className="space-y-6">
-      <PageHeaderSkeleton withAction={false} />
+      <PageHeaderSkeleton />
+      <KpiCardSkeleton count={4} compact />
+      <FilterBarSkeleton inputs={4} />
       {Array.from({ length: groups }).map((_, gIdx) => (
         <Card key={gIdx}>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div className="space-y-2">
-              <Skeleton className="h-5 w-48" />
-              <Skeleton className="h-3.5 w-64" />
+          <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-subtle/40">
+            <div className="flex items-center gap-3">
+              <Skeleton className="h-10 w-10 rounded-lg" />
+              <div className="space-y-2">
+                <Skeleton className="h-5 w-48" />
+                <Skeleton className="h-3.5 w-64 max-w-full" />
+              </div>
             </div>
-            <Skeleton className="h-6 w-20 rounded-md" />
+            <div className="flex items-center gap-2">
+              <Skeleton className="h-6 w-20 rounded-md" />
+              <Skeleton className="h-6 w-20 rounded-md" />
+              <Skeleton className="h-9 w-9 rounded-lg" />
+            </div>
           </CardHeader>
-          <CardContent className="grid gap-4 md:grid-cols-2">
-            {Array.from({ length: 2 }).map((_, tIdx) => (
-              <div key={tIdx} className="space-y-3 rounded-xl border border-border p-4">
-                <div className="flex items-center justify-between">
-                  <Skeleton className="h-4 w-32" />
-                  <Skeleton className="h-5 w-16 rounded-md" />
+          <CardContent className="space-y-5 pt-5">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 2 }).map((_, aIdx) => (
+                <div key={aIdx} className="flex items-center gap-3 rounded-lg border border-border p-3">
+                  <AvatarSkeleton size="sm" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-3.5 w-28" />
+                    <Skeleton className="h-3 w-40 max-w-full" />
+                  </div>
                 </div>
-                {Array.from({ length: 3 }).map((_, mIdx) => (
-                  <div key={mIdx} className="flex items-center gap-3">
+              ))}
+            </div>
+            <div className="grid gap-4 xl:grid-cols-2">
+              {Array.from({ length: 2 }).map((_, tIdx) => (
+                <div key={tIdx} className="space-y-3 rounded-xl border border-border p-4">
+                  <div className="flex items-center justify-between border-b border-border pb-3">
+                    <div className="space-y-1.5">
+                      <Skeleton className="h-4 w-36" />
+                      <Skeleton className="h-3 w-28" />
+                    </div>
+                    <Skeleton className="h-8 w-16 rounded-md" />
+                  </div>
+                  <div className="flex items-center gap-3 rounded-lg border border-border p-2.5">
                     <AvatarSkeleton size="sm" />
                     <div className="flex-1 space-y-1.5">
                       <Skeleton className="h-3.5 w-32" />
-                      <Skeleton className="h-3 w-44" />
+                      <Skeleton className="h-3 w-44 max-w-full" />
                     </div>
                   </div>
-                ))}
-              </div>
-            ))}
+                  {Array.from({ length: 3 }).map((_, mIdx) => (
+                    <div key={mIdx} className="flex items-center justify-between gap-2 rounded-lg border border-border p-2.5">
+                      <div className="flex flex-1 items-center gap-2.5">
+                        <AvatarSkeleton size="sm" />
+                        <div className="flex-1 space-y-1.5">
+                          <Skeleton className="h-3.5 w-32" />
+                          <Skeleton className="h-3 w-44 max-w-full" />
+                        </div>
+                      </div>
+                      <Skeleton className="h-9 w-16 rounded-lg" />
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
           </CardContent>
         </Card>
       ))}
     </LoadingRegion>
+  );
+}
+
+export function WorkforceDirectorySkeleton({
+  rows = 8,
+  showActions = true,
+}: {
+  rows?: number;
+  showActions?: boolean;
+}) {
+  const headers = showActions
+    ? ['Member', 'Role', 'Assigned Team & Leader', 'Status', 'Joined', 'Actions']
+    : ['Member', 'Role', 'Assigned Team & Leader', 'Status', 'Joined'];
+
+  return (
+    <div className="space-y-6">
+      <PageHeaderSkeleton withAction={showActions} />
+      <KpiCardSkeleton count={4} compact />
+      <FilterBarSkeleton inputs={4} />
+      <TableSkeleton rows={rows} headers={headers} />
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between gap-2 border-t border-border pt-4 sm:flex-row sm:items-center"
+      >
+        <Skeleton className="h-4 w-48" />
+        <div className="flex gap-2">
+          <ButtonSkeleton width="w-20" size="sm" />
+          <ButtonSkeleton width="w-16" size="sm" />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -543,5 +698,52 @@ export function SettingsSkeleton({ isAdmin = true }: { isAdmin?: boolean }) {
         </CardContent>
       </Card>
     </LoadingRegion>
+  );
+}
+
+export function PlatformDirectorySkeleton({
+  withAction = false,
+  filterCount = 2,
+  headers,
+  headerClasses,
+  rows = 6,
+  label = 'Loading platform directory',
+}: {
+  withAction?: boolean;
+  filterCount?: number;
+  headers: string[];
+  headerClasses?: string[];
+  rows?: number;
+  label?: string;
+}) {
+  return (
+    <div className="space-y-6">
+      <div aria-hidden="true">
+        <PageHeaderSkeleton withAction={withAction} />
+      </div>
+      <KpiCardSkeleton count={4} columnsClass="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" />
+      <FilterBarSkeleton
+        inputs={filterCount}
+        className={filterCount <= 2 ? 'sm:grid-cols-2 lg:grid-cols-3' : undefined}
+      />
+      <div className="space-y-0">
+        <TableSkeleton
+          label={label}
+          rows={rows}
+          headers={headers}
+          headerClasses={headerClasses}
+        />
+        <div
+          aria-hidden="true"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border border-t-0 border-border bg-surface-subtle/40 px-4 py-2.5"
+        >
+          <Skeleton className="h-3.5 w-36" />
+          <div className="flex items-center gap-2">
+            <ButtonSkeleton size="sm" width="w-20" />
+            <ButtonSkeleton size="sm" width="w-16" />
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

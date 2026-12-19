@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -87,6 +88,9 @@ export class RoutesService {
   ) {}
 
   async findRoutes(actor: AuthenticatedUser, query: PaginationQueryDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access employee GPS coordinates');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
     const skip = (query.page - 1) * query.limit;
 
@@ -191,6 +195,7 @@ export class RoutesController {
 
   @Get('routes')
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.GPS_READ)
   @ApiOperation({ summary: 'Query role-scoped GPS route points' })
   findRoutes(@CurrentUser() actor: AuthenticatedUser, @Query() query: PaginationQueryDto) {

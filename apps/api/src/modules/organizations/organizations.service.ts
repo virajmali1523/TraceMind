@@ -92,18 +92,12 @@ export class OrganizationsService {
   }
 
   async getHierarchy(user: AuthenticatedUser, requestedOrgId?: string) {
-    let organizationId: string;
-    if (user.role === SystemRole.SUPER_ADMIN && requestedOrgId) {
-      organizationId = requestedOrgId;
-    } else {
-      organizationId = this.scopeService.requireOrganizationId(user);
+    if (user.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Use /platform/hierarchy for administrative directory visibility');
     }
+    const organizationId = this.scopeService.requireOrganizationId(user);
 
-    if (
-      user.role !== SystemRole.SUPER_ADMIN &&
-      requestedOrgId &&
-      requestedOrgId !== organizationId
-    ) {
+    if (requestedOrgId && requestedOrgId !== organizationId) {
       throw new ForbiddenException('Cross-organization hierarchy access is denied');
     }
 

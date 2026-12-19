@@ -1115,8 +1115,12 @@ export class AIBriefingService {
   // ============================================================================
 
   private ensureWebActor(actor: AuthenticatedUser): void {
-    if (actor.role === SystemRole.FIELD_AGENT || actor.platform !== 'web') {
-      throw new ForbiddenException('Field Agents do not have access to Operational Briefings.');
+    if (
+      actor.role === SystemRole.SUPER_ADMIN ||
+      actor.role === SystemRole.FIELD_AGENT ||
+      actor.platform !== 'web'
+    ) {
+      throw new ForbiddenException('Your role does not have access to Operational Briefings.');
     }
   }
 
@@ -1379,34 +1383,27 @@ export class AIBriefingService {
 
     if (!user || !user.role.systemRole) return null;
     const role = user.role.systemRole as unknown as SystemRole;
-    if (role === SystemRole.FIELD_AGENT) return null;
+    if (role === SystemRole.FIELD_AGENT || role === SystemRole.SUPER_ADMIN) return null;
 
-    if (role !== SystemRole.SUPER_ADMIN) {
-      if (!user.organization || !user.organization.isActive || user.organization.deletedAt) {
-        return null;
-      }
-      if (record.scopeType === AIBriefingScopeType.PLATFORM) return null;
-      if (record.organizationId !== user.organizationId) return null;
-      if (role === SystemRole.TEAM_LEADER && record.scopeType !== AIBriefingScopeType.TEAM) {
-        return null;
-      }
-      if (role === SystemRole.TEAM_LEADER && record.teamId) {
-        const team = await this.prisma.team.findFirst({
-          where: {
-            id: record.teamId,
-            organizationId: user.organizationId!,
-            leaderId: user.id,
-            deletedAt: null,
-          },
-          select: { id: true },
-        });
-        if (!team) return null;
-      }
-    } else if (record.organizationId) {
-      const org = await this.prisma.organization.findFirst({
-        where: { id: record.organizationId, deletedAt: null, isActive: true },
+    if (!user.organization || !user.organization.isActive || user.organization.deletedAt) {
+      return null;
+    }
+    if (record.scopeType === AIBriefingScopeType.PLATFORM) return null;
+    if (record.organizationId !== user.organizationId) return null;
+    if (role === SystemRole.TEAM_LEADER && record.scopeType !== AIBriefingScopeType.TEAM) {
+      return null;
+    }
+    if (role === SystemRole.TEAM_LEADER && record.teamId) {
+      const team = await this.prisma.team.findFirst({
+        where: {
+          id: record.teamId,
+          organizationId: user.organizationId!,
+          leaderId: user.id,
+          deletedAt: null,
+        },
+        select: { id: true },
       });
-      if (!org) return null;
+      if (!team) return null;
     }
 
     const rolePerms = user.role.permissions.map((rp) => rp.permission.code as PermissionCode);

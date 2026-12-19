@@ -2,7 +2,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedUser, PERMISSIONS, SystemRole } from '@tracemind/shared-types';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { RequirePermissions } from '@/common/decorators/permissions.decorator';
+import { RequireAnyPermissions } from '@/common/decorators/permissions.decorator';
 import { AllowPlatforms } from '@/common/decorators/platform.decorator';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
@@ -17,15 +17,15 @@ export class AuditController {
   constructor(private readonly auditService: AuditService) {}
 
   @Get()
-  @RequirePermissions(PERMISSIONS.AUDIT_READ)
-  @ApiOperation({ summary: 'List audit log entries scoped to organization or platform' })
+  @RequireAnyPermissions(PERMISSIONS.PLATFORM_AUDIT_READ, PERMISSIONS.AUDIT_READ)
+  @ApiOperation({ summary: 'List governance audit entries (Super Admin) or organization audit entries (Org Admin)' })
   findAll(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: PaginationQueryDto,
   ) {
-    return this.auditService.findByOrganization(
-      user.role === SystemRole.SUPER_ADMIN ? undefined : (user.organizationId ?? undefined),
-      query,
-    );
+    if (user.role === SystemRole.SUPER_ADMIN) {
+      return this.auditService.findPlatformGovernanceAudit(query);
+    }
+    return this.auditService.findByOrganization(user.organizationId ?? undefined, query);
   }
 }

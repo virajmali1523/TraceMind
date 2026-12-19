@@ -314,18 +314,29 @@ export default function VisitsPage() {
     {
       key: 'geofence',
       header: 'Geofence',
-      render: (row) => (
-        <div>
-          <Badge variant={row.isWithinGeofence ? 'success' : 'warning'}>
-            {row.isWithinGeofence ? 'Within Geofence' : 'Outside / Unverified'}
-          </Badge>
-          {row.distanceFromSiteM !== null && row.distanceFromSiteM !== undefined ? (
-            <p className="mt-0.5 text-[11px] text-muted">
-              {Math.round(row.distanceFromSiteM)}m from site
-            </p>
-          ) : null}
-        </div>
-      ),
+      render: (row) => {
+        const hasLocation =
+          row.checkInLat !== null &&
+          row.checkInLat !== undefined &&
+          row.checkInLng !== null &&
+          row.checkInLng !== undefined;
+        return (
+          <div>
+            <Badge variant={row.isWithinGeofence ? 'success' : hasLocation ? 'warning' : 'secondary'}>
+              {row.isWithinGeofence
+                ? 'Within Geofence'
+                : hasLocation
+                  ? 'Outside / Unverified'
+                  : 'Not Evaluated'}
+            </Badge>
+            {row.distanceFromSiteM !== null && row.distanceFromSiteM !== undefined ? (
+              <p className="mt-0.5 text-[11px] text-muted">
+                {Math.round(row.distanceFromSiteM)}m from site
+              </p>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: 'status',
@@ -607,8 +618,20 @@ export default function VisitsPage() {
               <Badge variant={VERIFICATION_BADGE[activeDetail.verificationStatus]}>
                 {activeDetail.verificationStatus}
               </Badge>
-              <Badge variant={activeDetail.isWithinGeofence ? 'success' : 'warning'}>
-                {activeDetail.isWithinGeofence ? 'Within Geofence' : 'Outside Geofence'}
+              <Badge
+                variant={
+                  activeDetail.isWithinGeofence
+                    ? 'success'
+                    : activeDetail.checkInLat !== null && activeDetail.checkInLat !== undefined
+                      ? 'warning'
+                      : 'secondary'
+                }
+              >
+                {activeDetail.isWithinGeofence
+                  ? 'Within Geofence'
+                  : activeDetail.checkInLat !== null && activeDetail.checkInLat !== undefined
+                    ? 'Outside Geofence'
+                    : 'Location Not Evaluated'}
               </Badge>
             </div>
 

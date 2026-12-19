@@ -67,23 +67,21 @@ export class OperationsGateway implements OnGatewayConnection, OnGatewayDisconne
           organization: { select: { isActive: true, deletedAt: true } },
         },
       });
-      if (!user) {
-        client.disconnect(true);
-        return;
-      }
       if (
-        user.role.systemRole !== SystemRole.SUPER_ADMIN &&
-        (!user.organization || !user.organization.isActive || user.organization.deletedAt)
+        !user ||
+        user.role.systemRole === SystemRole.SUPER_ADMIN ||
+        !user.organization ||
+        !user.organization.isActive ||
+        user.organization.deletedAt ||
+        !user.organizationId
       ) {
         client.disconnect(true);
         return;
       }
 
-      if (user.organizationId) {
-        const orgRoom = `org:${user.organizationId}`;
-        await client.join(orgRoom);
-        this.logger.debug(`Socket ${client.id} joined tenant room ${orgRoom}`);
-      }
+      const orgRoom = `org:${user.organizationId}`;
+      await client.join(orgRoom);
+      this.logger.debug(`Socket ${client.id} joined tenant room ${orgRoom}`);
       client.data.organizationId = user.organizationId;
       client.data.userId = user.id;
     } catch {

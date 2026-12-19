@@ -15,7 +15,7 @@ import {
 @ApiTags('Analytics')
 @ApiBearerAuth()
 @AllowPlatforms('web')
-@Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+@Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
 @Controller({ path: 'analytics', version: '1' })
 export class AnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}

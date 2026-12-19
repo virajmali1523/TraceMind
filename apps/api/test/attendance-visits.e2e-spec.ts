@@ -21,6 +21,7 @@ const TEAM_1_ID = '33333333-3333-4333-8333-333333333331';
 const TEAM_2_ID = '33333333-3333-4333-8333-333333333332';
 
 const IDS = {
+  superAdmin: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
   orgAAdmin: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
   tl1: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',
   tl2: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
@@ -31,6 +32,7 @@ const IDS = {
   custA: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
   attEmp4: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee4',
   attOrgB: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee7',
+  attTl2: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee8',
   visitScheduled: 'ffffffff-ffff-4fff-8fff-fffffffffff1',
   visitEmp4: 'ffffffff-ffff-4fff-8fff-fffffffffff4',
   visitOrgB: 'ffffffff-ffff-4fff-8fff-fffffffffff7',
@@ -84,6 +86,18 @@ describe('Attendance & Visit Management Security (e2e)', () => {
 
   const users = [
     {
+      id: IDS.superAdmin,
+      organizationId: null,
+      email: 'viraj@gmail.com',
+      firstName: 'Platform',
+      lastName: 'Owner',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.SUPER_ADMIN),
+      organization: null,
+      teamMemberships: [],
+    },
+    {
       id: IDS.orgAAdmin,
       organizationId: ORG_A_ID,
       email: 'demo.org@gmail.com',
@@ -101,6 +115,18 @@ describe('Attendance & Visit Management Security (e2e)', () => {
       email: 'demo.tl1@gmail.com',
       firstName: 'TL',
       lastName: 'One',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.TEAM_LEADER),
+      organization: orgs[0]!,
+      teamMemberships: [],
+    },
+    {
+      id: IDS.tl2,
+      organizationId: ORG_A_ID,
+      email: 'demo.tl2@gmail.com',
+      firstName: 'TL',
+      lastName: 'Two',
       status: 'ACTIVE',
       deletedAt: null,
       role: buildRole(SystemRole.TEAM_LEADER),
@@ -187,6 +213,11 @@ describe('Attendance & Visit Management Security (e2e)', () => {
     tempUploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tracemind-uploads-'));
     process.env.STORAGE_LOCAL_DIR = tempUploadDir;
 
+    const emp4User = users.find((u) => u.id === IDS.emp4)!;
+    const emp1User = users.find((u) => u.id === IDS.emp1)!;
+    const orgBEmp7User = users.find((u) => u.id === IDS.orgBEmp7)!;
+    const tl2User = users.find((u) => u.id === IDS.tl2)!;
+
     attendanceRecords.push(
       {
         id: IDS.attEmp4,
@@ -196,7 +227,7 @@ describe('Attendance & Visit Management Security (e2e)', () => {
         status: AttendanceStatus.PRESENT,
         punchInAt: new Date('2026-12-18T09:00:00.000Z'),
         punchOutAt: null,
-        user: users[3],
+        user: emp4User,
         organization: orgs[0],
       },
       {
@@ -207,8 +238,19 @@ describe('Attendance & Visit Management Security (e2e)', () => {
         status: AttendanceStatus.PRESENT,
         punchInAt: new Date('2026-12-18T09:00:00.000Z'),
         punchOutAt: null,
-        user: users[5],
+        user: orgBEmp7User,
         organization: orgs[1],
+      },
+      {
+        id: IDS.attTl2,
+        organizationId: ORG_A_ID,
+        userId: IDS.tl2,
+        attendanceDate: new Date('2026-12-18T00:00:00.000Z'),
+        status: AttendanceStatus.PRESENT,
+        punchInAt: new Date('2026-12-18T09:00:00.000Z'),
+        punchOutAt: null,
+        user: tl2User,
+        organization: orgs[0],
       },
     );
 
@@ -224,7 +266,7 @@ describe('Attendance & Visit Management Security (e2e)', () => {
         createdAt: new Date(),
         deletedAt: null,
         customer: customers[0],
-        agent: users[2],
+        agent: emp1User,
         evidences: [],
       },
       {
@@ -240,7 +282,7 @@ describe('Attendance & Visit Management Security (e2e)', () => {
         createdAt: new Date(),
         deletedAt: null,
         customer: customers[0],
-        agent: users[3],
+        agent: emp4User,
         evidences: [],
       },
       {
@@ -256,7 +298,7 @@ describe('Attendance & Visit Management Security (e2e)', () => {
         createdAt: new Date(),
         deletedAt: null,
         customer: customers[0],
-        agent: users[5],
+        agent: orgBEmp7User,
         evidences: [],
       },
     );
@@ -324,19 +366,53 @@ describe('Attendance & Visit Management Security (e2e)', () => {
         ),
       },
       attendance: {
-        findMany: jest.fn(async ({ where }: { where: { organizationId?: string; userId?: unknown } }) =>
-          attendanceRecords.filter(
-            (r) =>
-              (!where.organizationId || r.organizationId === where.organizationId) &&
-              matchesIdFilter(r.userId as string, where.userId),
-          ),
+        findMany: jest.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              organizationId?: string;
+              userId?: unknown;
+              user?: { role?: { systemRole?: SystemRole | { in: SystemRole[] } } };
+            };
+          }) =>
+            attendanceRecords.filter((r) => {
+              if (where.organizationId && r.organizationId !== where.organizationId) return false;
+              if (!matchesIdFilter(r.userId as string, where.userId)) return false;
+              const rf = where.user?.role?.systemRole;
+              if (rf) {
+                const uRole = (r.user as { role?: { systemRole?: SystemRole } })?.role?.systemRole;
+                if (typeof rf === 'string' && uRole !== rf) return false;
+                if (typeof rf === 'object' && 'in' in rf && (!uRole || !rf.in.includes(uRole))) {
+                  return false;
+                }
+              }
+              return true;
+            }),
         ),
-        count: jest.fn(async ({ where }: { where: { organizationId?: string; userId?: unknown } }) =>
-          attendanceRecords.filter(
-            (r) =>
-              (!where.organizationId || r.organizationId === where.organizationId) &&
-              matchesIdFilter(r.userId as string, where.userId),
-          ).length,
+        count: jest.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              organizationId?: string;
+              userId?: unknown;
+              user?: { role?: { systemRole?: SystemRole | { in: SystemRole[] } } };
+            };
+          }) =>
+            attendanceRecords.filter((r) => {
+              if (where.organizationId && r.organizationId !== where.organizationId) return false;
+              if (!matchesIdFilter(r.userId as string, where.userId)) return false;
+              const rf = where.user?.role?.systemRole;
+              if (rf) {
+                const uRole = (r.user as { role?: { systemRole?: SystemRole } })?.role?.systemRole;
+                if (typeof rf === 'string' && uRole !== rf) return false;
+                if (typeof rf === 'object' && 'in' in rf && (!uRole || !rf.in.includes(uRole))) {
+                  return false;
+                }
+              }
+              return true;
+            }).length,
         ),
         findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
           attendanceRecords.find(
@@ -477,85 +553,259 @@ describe('Attendance & Visit Management Security (e2e)', () => {
       { secret: process.env.JWT_ACCESS_SECRET },
     );
 
-  it('1. Mobile punch-in/out lifecycle, invalid transitions, and web punch rejection', async () => {
-    const emp1Token = await signToken(
-      IDS.emp1,
-      ORG_A_ID,
-      SystemRole.FIELD_AGENT,
-      'demo.emp1@gmail.com',
-      'mobile',
-    );
-    const orgAToken = await signToken(
-      IDS.orgAAdmin,
-      ORG_A_ID,
-      SystemRole.ORGANIZATION_ADMIN,
-      'demo.org@gmail.com',
-      'web',
-    );
+  it('1. Mobile FIELD_AGENT punch-in/out lifecycle with server-authoritative clock', async () => {
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    jest.setSystemTime(new Date('2026-12-18T08:30:00.000Z'));
 
-    // Web user cannot punch in
-    await request(app!.getHttpServer())
-      .post('/api/v1/attendance/punch-in')
-      .set('Authorization', `Bearer ${orgAToken}`)
-      .send({ latitude: 19.0653, longitude: 72.8681 })
-      .expect(403);
+    try {
+      const emp1Token = await signToken(
+        IDS.emp1,
+        ORG_A_ID,
+        SystemRole.FIELD_AGENT,
+        'demo.emp1@gmail.com',
+        'mobile',
+      );
+      const emp1WebToken = await signToken(
+        IDS.emp1,
+        ORG_A_ID,
+        SystemRole.FIELD_AGENT,
+        'demo.emp1@gmail.com',
+        'web',
+      );
+      const orgAToken = await signToken(
+        IDS.orgAAdmin,
+        ORG_A_ID,
+        SystemRole.ORGANIZATION_ADMIN,
+        'demo.org@gmail.com',
+        'web',
+      );
 
-    // Punch-out before punch-in fails
-    await request(app!.getHttpServer())
-      .post('/api/v1/attendance/punch-out')
-      .set('Authorization', `Bearer ${emp1Token}`)
-      .send({ latitude: 19.0653, longitude: 72.8681 })
-      .expect(400);
+      // Organization Admin cannot perform personal punch-in
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${orgAToken}`)
+        .send({ latitude: 19.0653, longitude: 72.8681, accuracy: 12 })
+        .expect(403);
 
-    // Valid mobile punch-in
-    const punchInRes = await request(app!.getHttpServer())
-      .post('/api/v1/attendance/punch-in')
-      .set('Authorization', `Bearer ${emp1Token}`)
-      .send({
-        latitude: 19.0653,
-        longitude: 72.8681,
-        recordedAt: '2026-12-18T08:30:00.000Z',
-      })
-      .expect(201);
+      // Field Agent on web platform is rejected
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${emp1WebToken}`)
+        .send({ latitude: 19.0653, longitude: 72.8681 })
+        .expect(403);
 
-    expect(punchInRes.body.data.status).toBe(AttendanceStatus.PRESENT);
+      // Punch-out before punch-in fails
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-out')
+        .set('Authorization', `Bearer ${emp1Token}`)
+        .send({ latitude: 19.0653, longitude: 72.8681 })
+        .expect(400);
 
-    // Duplicate punch-in on same date rejected
-    await request(app!.getHttpServer())
-      .post('/api/v1/attendance/punch-in')
-      .set('Authorization', `Bearer ${emp1Token}`)
-      .send({
-        latitude: 19.0653,
-        longitude: 72.8681,
-        recordedAt: '2026-12-18T09:00:00.000Z',
-      })
-      .expect(409);
+      // Valid mobile punch-in (spoofed recordedAt is ignored; server time 08:30Z applies)
+      const punchInRes = await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${emp1Token}`)
+        .send({
+          latitude: 19.0653,
+          longitude: 72.8681,
+          recordedAt: '2026-12-18T11:30:00.000Z',
+        })
+        .expect(201);
 
-    // Punch-out earlier than punch-in rejected
-    await request(app!.getHttpServer())
-      .post('/api/v1/attendance/punch-out')
-      .set('Authorization', `Bearer ${emp1Token}`)
-      .send({
-        latitude: 19.0653,
-        longitude: 72.8681,
-        recordedAt: '2026-12-18T07:00:00.000Z',
-      })
-      .expect(400);
+      expect(punchInRes.body.data.status).toBe(AttendanceStatus.PRESENT);
+      expect(new Date(punchInRes.body.data.punchInAt).toISOString()).toBe('2026-12-18T08:30:00.000Z');
 
-    // Valid mobile punch-out
-    const punchOutRes = await request(app!.getHttpServer())
-      .post('/api/v1/attendance/punch-out')
-      .set('Authorization', `Bearer ${emp1Token}`)
-      .send({
-        latitude: 19.0655,
-        longitude: 72.8683,
-        recordedAt: '2026-12-18T17:00:00.000Z',
-      })
-      .expect(201);
+      // Concurrent / duplicate punch-in on same date rejected
+      const [dupA, dupB] = await Promise.all([
+        request(app!.getHttpServer())
+          .post('/api/v1/attendance/punch-in')
+          .set('Authorization', `Bearer ${emp1Token}`)
+          .send({ latitude: 19.0653, longitude: 72.8681 }),
+        request(app!.getHttpServer())
+          .post('/api/v1/attendance/punch-in')
+          .set('Authorization', `Bearer ${emp1Token}`)
+          .send({ latitude: 19.0653, longitude: 72.8681 }),
+      ]);
+      expect([dupA.status, dupB.status]).toEqual([409, 409]);
 
-    expect(punchOutRes.body.data.totalMinutes).toBe(510);
-    expect(auditLogs.some((a) => a.action === 'attendance.punched_in')).toBe(true);
-    expect(auditLogs.some((a) => a.action === 'attendance.punched_out')).toBe(true);
+      // Advance server time 8.5 hours and issue fresh session token -> valid mobile punch-out
+      jest.setSystemTime(new Date('2026-12-18T17:00:00.000Z'));
+      const emp1OutToken = await signToken(
+        IDS.emp1,
+        ORG_A_ID,
+        SystemRole.FIELD_AGENT,
+        'demo.emp1@gmail.com',
+        'mobile',
+      );
+      const punchOutRes = await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-out')
+        .set('Authorization', `Bearer ${emp1OutToken}`)
+        .send({
+          latitude: 19.0655,
+          longitude: 72.8683,
+          recordedAt: '2026-12-18T07:00:00.000Z',
+        })
+        .expect(201);
+
+      expect(punchOutRes.body.data.totalMinutes).toBe(510);
+      expect(auditLogs.some((a) => a.action === 'attendance.punched_in')).toBe(true);
+      expect(auditLogs.some((a) => a.action === 'attendance.punched_out')).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('1B. Team Leader web self-attendance with browser geolocation accuracy, validation & RBAC isolation', async () => {
+    jest.useFakeTimers({
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
+    });
+    jest.setSystemTime(new Date('2026-12-19T08:45:00.000Z'));
+
+    try {
+      const tl1WebToken = await signToken(
+        IDS.tl1,
+        ORG_A_ID,
+        SystemRole.TEAM_LEADER,
+        'demo.tl1@gmail.com',
+        'web',
+      );
+      const tl1MobileToken = await signToken(
+        IDS.tl1,
+        ORG_A_ID,
+        SystemRole.TEAM_LEADER,
+        'demo.tl1@gmail.com',
+        'mobile',
+      );
+      const saToken = await signToken(
+        IDS.superAdmin,
+        '',
+        SystemRole.SUPER_ADMIN,
+        'viraj@gmail.com',
+        'web',
+      );
+
+      // SUPER_ADMIN is denied on all attendance endpoints
+      await request(app!.getHttpServer())
+        .get('/api/v1/attendance')
+        .set('Authorization', `Bearer ${saToken}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get('/api/v1/attendance/me/today')
+        .set('Authorization', `Bearer ${saToken}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${saToken}`)
+        .send({ latitude: 19.07, longitude: 72.87, accuracy: 15 })
+        .expect(403);
+
+      // Team Leader on mobile platform cannot punch in
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${tl1MobileToken}`)
+        .send({ latitude: 19.07, longitude: 72.87, accuracy: 15 })
+        .expect(403);
+
+      // Missing accuracy or invalid coordinates rejected for Team Leader web punch-in
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .send({ latitude: 19.07, longitude: 72.87 })
+        .expect(400);
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .send({ latitude: 95.0, longitude: 72.87, accuracy: 12 })
+        .expect(400);
+
+      // Arbitrary userId in payload is rejected by forbidNonWhitelisted pipe
+      await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .send({ latitude: 19.07, longitude: 72.87, accuracy: 14, userId: IDS.emp1 })
+        .expect(400);
+
+      // Valid Team Leader web punch-in
+      const tlPunchIn = await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-in')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .send({
+          latitude: 19.0728,
+          longitude: 72.8826,
+          accuracy: 16.5,
+          locationTimestamp: '2026-12-19T08:44:50.000Z',
+          notes: 'Web browser check-in',
+        })
+        .expect(201);
+      expect(tlPunchIn.body.data.userId).toBe(IDS.tl1);
+      expect(tlPunchIn.body.data.punchInAccuracyM).toBe(16.5);
+
+      // Me/today returns TL's open shift
+      const todayRes = await request(app!.getHttpServer())
+        .get('/api/v1/attendance/me/today')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .expect(200);
+      expect(todayRes.body.data.record.userId).toBe(IDS.tl1);
+
+      // Scope separation: scope=self returns TL1 only; scope=team returns led Field Agents only
+      const selfList = await request(app!.getHttpServer())
+        .get('/api/v1/attendance?scope=self')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .expect(200);
+      expect(selfList.body.data.items.length).toBeGreaterThan(0);
+      expect(selfList.body.data.items.every((r: { userId: string }) => r.userId === IDS.tl1)).toBe(true);
+
+      // TL1 cannot access unrelated TL2 attendance record
+      await request(app!.getHttpServer())
+        .get(`/api/v1/attendance/${IDS.attTl2}`)
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .expect(403);
+      await request(app!.getHttpServer())
+        .get('/api/v1/attendance?role=TEAM_LEADER')
+        .set('Authorization', `Bearer ${tl1WebToken}`)
+        .expect(403);
+
+      // Valid TL web punch-out after 6 hours
+      jest.setSystemTime(new Date('2026-12-19T14:45:00.000Z'));
+      const tl1OutWebToken = await signToken(
+        IDS.tl1,
+        ORG_A_ID,
+        SystemRole.TEAM_LEADER,
+        'demo.tl1@gmail.com',
+        'web',
+      );
+      const tlPunchOut = await request(app!.getHttpServer())
+        .post('/api/v1/attendance/punch-out')
+        .set('Authorization', `Bearer ${tl1OutWebToken}`)
+        .send({ latitude: 19.0731, longitude: 72.8829, accuracy: 11.2 })
+        .expect(201);
+      expect(tlPunchOut.body.data.totalMinutes).toBe(360);
+      expect(tlPunchOut.body.data.punchOutAccuracyM).toBe(11.2);
+
+      // Organization Admin can inspect Team Leaders via role filter within own org
+      const orgAAfterToken = await signToken(
+        IDS.orgAAdmin,
+        ORG_A_ID,
+        SystemRole.ORGANIZATION_ADMIN,
+        'demo.org@gmail.com',
+        'web',
+      );
+      const oaTlList = await request(app!.getHttpServer())
+        .get('/api/v1/attendance?role=TEAM_LEADER')
+        .set('Authorization', `Bearer ${orgAAfterToken}`)
+        .expect(200);
+      expect(oaTlList.body.data.items.some((r: { userId: string }) => r.userId === IDS.tl1)).toBe(true);
+      expect(
+        oaTlList.body.data.items.every(
+          (r: { user: { role: { systemRole: SystemRole } } }) =>
+            r.user.role.systemRole === SystemRole.TEAM_LEADER,
+        ),
+      ).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('2. Organization and Team-level attendance isolation', async () => {

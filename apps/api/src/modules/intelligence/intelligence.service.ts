@@ -234,22 +234,22 @@ export class IntelligenceService {
   }): Promise<AIQueryResponse> {
     const { actor, dto, requestId } = params;
 
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException(
+        'Platform owners cannot run operational Ask TraceMind queries across client organizations.',
+      );
+    }
+
     if (actor.role === SystemRole.FIELD_AGENT || actor.platform !== 'web') {
       throw new ForbiddenException('Employees do not have access to web AI intelligence.');
     }
 
     const filters: AIQueryFilterInput = { ...(dto.filters ?? {}) };
-    if (
-      actor.role !== SystemRole.SUPER_ADMIN &&
-      filters.organizationId &&
-      filters.organizationId !== actor.organizationId
-    ) {
+    if (filters.organizationId && filters.organizationId !== actor.organizationId) {
       throw new ForbiddenException('Cross-organization AI query access is denied.');
     }
 
-    if (actor.role !== SystemRole.SUPER_ADMIN) {
-      filters.organizationId = actor.organizationId ?? undefined;
-    }
+    filters.organizationId = actor.organizationId ?? undefined;
 
     if (filters.preset === 'custom' && (!filters.startDate || !filters.endDate)) {
       throw new BadRequestException(

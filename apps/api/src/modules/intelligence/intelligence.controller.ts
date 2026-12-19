@@ -18,7 +18,7 @@ import { ApiBearerAuth, ApiBody, ApiOperation, ApiProduces, ApiTags } from '@nes
 import type { Request, Response } from 'express';
 import { AuthenticatedUser, PERMISSIONS, SystemRole } from '@tracemind/shared-types';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { RequirePermissions } from '@/common/decorators/permissions.decorator';
+import { RequireAnyPermissions, RequirePermissions } from '@/common/decorators/permissions.decorator';
 import { AllowPlatforms } from '@/common/decorators/platform.decorator';
 import { Roles } from '@/common/decorators/roles.decorator';
 import { AIAnomalyService } from './ai-anomaly.service';
@@ -84,7 +84,7 @@ export class IntelligenceController {
 
   @Get('admin/overview')
   @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN)
-  @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ)
+  @RequireAnyPermissions(PERMISSIONS.PLATFORM_AI_ADMIN_READ, PERMISSIONS.INTELLIGENCE_READ)
   @ApiOperation({
     summary: 'Get platform or organization AI availability, usage quotas, fallbacks, and queue health',
   })
@@ -102,7 +102,8 @@ export class IntelligenceController {
   }
 
   @Get('status')
-  @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ)
+  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @RequireAnyPermissions(PERMISSIONS.PLATFORM_AI_ADMIN_READ, PERMISSIONS.INTELLIGENCE_READ)
   @ApiOperation({
     summary: 'Inspect AI Intelligence infrastructure status',
     description:
@@ -122,7 +123,7 @@ export class IntelligenceController {
 
   @Post('query')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiBody({ type: IntelligenceQueryDto })
   @ApiOperation({
@@ -146,7 +147,7 @@ export class IntelligenceController {
   @Post('smoke-test')
   @HttpCode(HttpStatus.OK)
   @Roles(SystemRole.SUPER_ADMIN)
-  @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ)
+  @RequirePermissions(PERMISSIONS.PLATFORM_AI_ADMIN_READ)
   @ApiOperation({
     summary: 'Execute controlled AI infrastructure smoke test (SUPER_ADMIN only)',
   })
@@ -159,7 +160,7 @@ export class IntelligenceController {
   // ============================================================================
 
   @Post('conversations')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Create a private role-scoped Ask TraceMind conversation' })
   createConversation(
@@ -170,7 +171,7 @@ export class IntelligenceController {
   }
 
   @Get('conversations')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List owned conversations with search and pagination' })
   listConversations(
@@ -181,7 +182,7 @@ export class IntelligenceController {
   }
 
   @Get('conversations/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get owned conversation detail and messages' })
   getConversation(
@@ -192,7 +193,7 @@ export class IntelligenceController {
   }
 
   @Patch('conversations/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Rename or update active analytics filters for an owned conversation' })
   updateConversation(
@@ -204,7 +205,7 @@ export class IntelligenceController {
   }
 
   @Delete('conversations/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Soft-delete an owned conversation' })
   deleteConversation(
@@ -215,7 +216,7 @@ export class IntelligenceController {
   }
 
   @Get('conversations/:id/messages')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List paginated messages for an owned conversation' })
   listMessages(
@@ -228,7 +229,7 @@ export class IntelligenceController {
 
   @Post('conversations/:id/messages')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Send a message and wait for complete grounded assistant response' })
   sendMessage(
@@ -248,7 +249,7 @@ export class IntelligenceController {
   @Post('conversations/:id/messages/stream')
   @HttpCode(HttpStatus.OK)
   @ApiProduces('text/event-stream')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Send a message and stream tool progress and grounded response via SSE' })
   async streamMessage(
@@ -317,7 +318,7 @@ export class IntelligenceController {
 
   @Post('conversations/:id/messages/:messageId/regenerate')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Regenerate an assistant response using fresh authorized tool queries' })
   regenerateMessage(
@@ -338,7 +339,7 @@ export class IntelligenceController {
 
   @Post('conversations/:id/cancel')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Cancel active AI generation for an owned conversation' })
   cancelGeneration(
@@ -353,7 +354,7 @@ export class IntelligenceController {
   // ============================================================================
 
   @Get('briefings')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List role-scoped operational briefings with filters and pagination' })
   listBriefings(
@@ -365,7 +366,7 @@ export class IntelligenceController {
 
   @Post('briefings/generate')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({
     summary: 'Enqueue an on-demand operational briefing or return cached equivalent briefing',
@@ -383,7 +384,7 @@ export class IntelligenceController {
   }
 
   @Get('briefings/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get authorized operational briefing details and structured metrics' })
   getBriefing(
@@ -394,7 +395,7 @@ export class IntelligenceController {
   }
 
   @Get('briefings/:id/status')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Poll generation status of an operational briefing' })
   getBriefingStatus(
@@ -406,7 +407,7 @@ export class IntelligenceController {
 
   @Post('briefings/:id/retry')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Retry a failed operational briefing generation job' })
   retryBriefing(
@@ -418,7 +419,7 @@ export class IntelligenceController {
   }
 
   @Delete('briefings/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Soft-delete an authorized operational briefing' })
   deleteBriefing(
@@ -430,7 +431,7 @@ export class IntelligenceController {
 
   @Post('briefings/:id/discuss')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({
     summary: 'Open or create an Ask TraceMind conversation scoped to a completed briefing',
@@ -443,7 +444,7 @@ export class IntelligenceController {
   }
 
   @Get('briefing-schedules')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List owned automated operational briefing schedules' })
   listBriefingSchedules(@CurrentUser() actor: AuthenticatedUser) {
@@ -451,7 +452,7 @@ export class IntelligenceController {
   }
 
   @Post('briefing-schedules')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Create an automated operational briefing schedule (disabled by default)' })
   createBriefingSchedule(
@@ -462,7 +463,7 @@ export class IntelligenceController {
   }
 
   @Patch('briefing-schedules/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Update cadence, local time, or enable/pause a briefing schedule' })
   updateBriefingSchedule(
@@ -474,7 +475,7 @@ export class IntelligenceController {
   }
 
   @Delete('briefing-schedules/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Delete an owned operational briefing schedule' })
   deleteBriefingSchedule(
@@ -489,7 +490,7 @@ export class IntelligenceController {
   // ============================================================================
 
   @Get('anomalies/overview')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get role-scoped operational anomaly counts, categories, and trends' })
   getAnomaliesOverview(
@@ -500,7 +501,7 @@ export class IntelligenceController {
   }
 
   @Get('anomalies')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List detected operational anomalies with search, filters, and pagination' })
   listAnomalies(
@@ -511,7 +512,7 @@ export class IntelligenceController {
   }
 
   @Get('anomalies/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Inspect authorized operational anomaly details and evidence' })
   getAnomaly(
@@ -522,7 +523,7 @@ export class IntelligenceController {
   }
 
   @Get('anomalies/:id/history')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get immutable review and recurrence timeline for an anomaly' })
   getAnomalyHistory(
@@ -533,7 +534,7 @@ export class IntelligenceController {
   }
 
   @Patch('anomalies/:id/status')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Transition anomaly review status and record audit review notes' })
   updateAnomalyStatus(
@@ -546,7 +547,7 @@ export class IntelligenceController {
 
   @Post('anomalies/:id/explain')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Generate or return cached AI explanation for a detected anomaly' })
   explainAnomaly(
@@ -565,7 +566,7 @@ export class IntelligenceController {
 
   @Post('anomalies/:id/discuss')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Open or reuse Ask TraceMind conversation scoped to this anomaly' })
   discussAnomaly(
@@ -577,7 +578,7 @@ export class IntelligenceController {
 
   @Post('anomaly-detection/run')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN)
+  @Roles(SystemRole.ORGANIZATION_ADMIN)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Queue manual operational anomaly evaluation (Admin only)' })
   triggerAnomalyDetection(
@@ -588,7 +589,7 @@ export class IntelligenceController {
   }
 
   @Get('anomaly-detection/runs')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Inspect recent operational anomaly detection evaluation runs' })
   listAnomalyRuns(
@@ -599,7 +600,7 @@ export class IntelligenceController {
   }
 
   @Get('anomaly-rules')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List anomaly detection rule registry and effective org thresholds' })
   listAnomalyRules(
@@ -610,7 +611,7 @@ export class IntelligenceController {
   }
 
   @Patch('anomaly-rules/:ruleCode')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN)
+  @Roles(SystemRole.ORGANIZATION_ADMIN)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.SETTINGS_WRITE)
   @ApiOperation({ summary: 'Configure or reset organization anomaly rule thresholds (Admin only)' })
   updateAnomalyRule(
@@ -626,7 +627,7 @@ export class IntelligenceController {
   // ============================================================================
 
   @Get('recommendations/overview')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get role-scoped Smart Recommendations KPI overview' })
   getRecommendationsOverview(
@@ -637,7 +638,7 @@ export class IntelligenceController {
   }
 
   @Get('recommendations')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List authorized Smart Recommendations with filters and pagination' })
   listRecommendations(
@@ -649,7 +650,7 @@ export class IntelligenceController {
 
   @Post('recommendations/generate')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN)
+  @Roles(SystemRole.ORGANIZATION_ADMIN)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Queue manual recommendation evaluation run (Admin only)' })
   triggerRecommendationGeneration(
@@ -660,7 +661,7 @@ export class IntelligenceController {
   }
 
   @Get('recommendations/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get authorized recommendation details and supporting evidence' })
   getRecommendation(
@@ -671,7 +672,7 @@ export class IntelligenceController {
   }
 
   @Get('recommendations/:id/history')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get audit timeline for an operational recommendation' })
   getRecommendationHistory(
@@ -682,7 +683,7 @@ export class IntelligenceController {
   }
 
   @Patch('recommendations/:id/status')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Update advisory recommendation review status' })
   updateRecommendationStatus(
@@ -699,7 +700,7 @@ export class IntelligenceController {
 
   @Post('recommendations/:id/enhance')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Generate or return cached AI explanation for a recommendation' })
   enhanceRecommendation(
@@ -718,7 +719,7 @@ export class IntelligenceController {
 
   @Post('recommendations/:id/discuss')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Open or reuse Ask TraceMind conversation scoped to recommendation' })
   discussRecommendation(
@@ -729,7 +730,7 @@ export class IntelligenceController {
   }
 
   @Get('recommendation-runs')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List recent recommendation generation runs' })
   listRecommendationRuns(
@@ -744,7 +745,7 @@ export class IntelligenceController {
   // ============================================================================
 
   @Get('reports')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List role-scoped generated intelligence reports' })
   listReports(
@@ -756,7 +757,7 @@ export class IntelligenceController {
 
   @Post('reports/generate')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Queue asynchronous report snapshot, narrative, and export generation' })
   generateReport(
@@ -772,7 +773,7 @@ export class IntelligenceController {
   }
 
   @Get('reports/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Get authorized report snapshot, narrative, and export file metadata' })
   getReport(
@@ -783,7 +784,7 @@ export class IntelligenceController {
   }
 
   @Get('reports/:id/status')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Poll asynchronous report generation status and ready files' })
   getReportStatus(
@@ -795,7 +796,7 @@ export class IntelligenceController {
 
   @Post('reports/:id/retry')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Retry a failed or cancelled intelligence report' })
   retryReport(
@@ -808,7 +809,7 @@ export class IntelligenceController {
 
   @Post('reports/:id/export')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Render PDF, XLSX, or CSV from persisted report snapshot without re-calling Gemini' })
   exportReportFormat(
@@ -820,7 +821,7 @@ export class IntelligenceController {
   }
 
   @Get('reports/:id/files/:fileId/download')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Download authorized PDF, XLSX, or CSV report file with audit logging' })
   async downloadReportFile(
@@ -837,7 +838,7 @@ export class IntelligenceController {
   }
 
   @Delete('reports/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Soft-delete an authorized intelligence report and purge its stored files' })
   deleteReport(
@@ -849,7 +850,7 @@ export class IntelligenceController {
 
   @Post('reports/:id/discuss')
   @HttpCode(HttpStatus.OK)
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Open or reuse Ask TraceMind conversation scoped to this report' })
   discussReport(
@@ -860,7 +861,7 @@ export class IntelligenceController {
   }
 
   @Get('report-schedules')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'List scheduled automated reports for the authenticated user' })
   listReportSchedules(@CurrentUser() actor: AuthenticatedUser) {
@@ -868,7 +869,7 @@ export class IntelligenceController {
   }
 
   @Post('report-schedules')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Create a recurring AI report schedule (disabled by default)' })
   createReportSchedule(
@@ -879,7 +880,7 @@ export class IntelligenceController {
   }
 
   @Patch('report-schedules/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Update or enable/disable an existing report schedule' })
   updateReportSchedule(
@@ -891,7 +892,7 @@ export class IntelligenceController {
   }
 
   @Delete('report-schedules/:id')
-  @Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
   @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
   @ApiOperation({ summary: 'Delete an existing report schedule' })
   deleteReportSchedule(

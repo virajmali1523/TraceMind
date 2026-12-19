@@ -362,7 +362,7 @@ export class ReportSnapshotService {
         ? {
             platform: {
               summary: platform.summary,
-              organizationComparisons: platform.organizationComparisons.slice(0, 50),
+              organizationSummaries: platform.organizationSummaries.slice(0, 50),
             },
           }
         : {}),

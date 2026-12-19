@@ -41,66 +41,14 @@ export class AnalyticsService {
   ) {}
 
   async getOverview(actor: AuthenticatedUser) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException(
+        'Platform owners cannot access organization operational overviews. Use /analytics/platform for platform governance.',
+      );
+    }
+
     const todayStart = new Date();
     todayStart.setUTCHours(0, 0, 0, 0);
-
-    if (actor.role === SystemRole.SUPER_ADMIN) {
-      const [
-        totalOrganizations,
-        activeOrganizations,
-        totalEmployees,
-        totalTeamLeaders,
-        todaysVisits,
-        verifiedVisits,
-        pendingVisits,
-        activeAssignments,
-      ] = await Promise.all([
-        this.prisma.organization.count({ where: { deletedAt: null } }),
-        this.prisma.organization.count({ where: { deletedAt: null, isActive: true } }),
-        this.prisma.user.count({
-          where: {
-            deletedAt: null,
-            status: 'ACTIVE',
-            role: { systemRole: SystemRole.FIELD_AGENT },
-          },
-        }),
-        this.prisma.user.count({
-          where: {
-            deletedAt: null,
-            status: 'ACTIVE',
-            role: { systemRole: SystemRole.TEAM_LEADER },
-          },
-        }),
-        this.prisma.visit.count({
-          where: { deletedAt: null, createdAt: { gte: todayStart } },
-        }),
-        this.prisma.visit.count({
-          where: { deletedAt: null, verificationStatus: 'VERIFIED' },
-        }),
-        this.prisma.visit.count({
-          where: { deletedAt: null, verificationStatus: 'PENDING' },
-        }),
-        this.prisma.assignment.count({
-          where: {
-            deletedAt: null,
-            status: { in: ['PENDING', 'ASSIGNED', 'IN_PROGRESS'] },
-          },
-        }),
-      ]);
-
-      return {
-        scope: 'PLATFORM',
-        totalOrganizations,
-        activeOrganizations,
-        totalTeamLeaders,
-        totalEmployees,
-        totalCustomers: 0,
-        todaysVisits,
-        verifiedVisits,
-        pendingVisits,
-        activeAssignments,
-      };
-    }
 
     const organizationId = this.scopeService.requireOrganizationId(actor);
 
@@ -241,22 +189,23 @@ export class AnalyticsService {
   }
 
   async getFilterOptions(actor: AuthenticatedUser, query: AnalyticsQueryDto) {
-    const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
-    if (!isSuperAdmin && query.organizationId && query.organizationId !== actor.organizationId) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException(
+        'Platform owners cannot query operational team, employee, or customer analytics filters.',
+      );
+    }
+    if (query.organizationId && query.organizationId !== actor.organizationId) {
       throw new ForbiddenException('Cross-organization filter access is denied');
     }
 
-    const targetOrgId = isSuperAdmin
-      ? query.organizationId
-      : this.scopeService.requireOrganizationId(actor);
-
-    const organizations = isSuperAdmin
-      ? await this.prisma.organization.findMany({
-          where: { deletedAt: null },
-          orderBy: { name: 'asc' },
-          select: { id: true, name: true, slug: true, isActive: true, timezone: true },
-        })
-      : [];
+    const targetOrgId = this.scopeService.requireOrganizationId(actor);
+    const organizations: Array<{
+      id: string;
+      name: string;
+      slug: string;
+      isActive: boolean;
+      timezone: string;
+    }> = [];
 
     let leaderTeamIds: string[] | undefined;
     let leaderEmployeeIds: string[] | undefined;
@@ -343,16 +292,6 @@ export class AnalyticsService {
     const { window } = scope;
 
     const employeeWhere = this.buildEmployeeWhere(scope);
-    const attendanceCurrWhere = this.buildAttendanceWhere(
-      scope,
-      window.startDateOnly,
-      window.endDateOnly,
-    );
-    const attendancePrevWhere = this.buildAttendanceWhere(
-      scope,
-      window.prevStartDateOnly,
-      window.prevEndDateOnly,
-    );
     const visitCurrWhere = this.buildVisitWhere(scope, window.startUtc, window.endUtc);
     const visitPrevWhere = this.buildVisitWhere(scope, window.prevStartUtc, window.prevEndUtc);
     const assignmentCurrWhere = this.buildAssignmentWhere(scope, window.startUtc, window.endUtc);
@@ -362,76 +301,81 @@ export class AnalyticsService {
       window.prevEndUtc,
     );
 
-    const [
-      employees,
-      currAttendance,
-      prevAttendance,
-      currVisits,
-      prevVisits,
-      currAssignments,
-      prevAssignments,
-      allPendingAssignments,
-      overdueAssignments,
-      activityEvents,
-    ] = await Promise.all([
-      this.prisma.user.findMany({
-        where: employeeWhere,
-        select: { id: true, status: true, organizationId: true },
-      }),
-      this.prisma.attendance.findMany({
-        where: attendanceCurrWhere,
-        select: { userId: true, attendanceDate: true, status: true },
-      }),
-      this.prisma.attendance.findMany({
-        where: attendancePrevWhere,
-        select: { userId: true, attendanceDate: true, status: true },
-      }),
-      this.prisma.visit.findMany({
-        where: visitCurrWhere,
-        select: {
-          status: true,
-          verificationStatus: true,
-          createdAt: true,
-          checkedOutAt: true,
-        },
-      }),
-      this.prisma.visit.findMany({
-        where: visitPrevWhere,
-        select: {
-          status: true,
-          verificationStatus: true,
-        },
-      }),
-      this.prisma.assignment.findMany({
-        where: assignmentCurrWhere,
-        select: { status: true, createdAt: true, completedAt: true },
-      }),
-      this.prisma.assignment.findMany({
-        where: assignmentPrevWhere,
-        select: { status: true },
-      }),
-      this.prisma.assignment.count({
-        where: {
-          ...this.buildAssignmentBaseWhere(scope),
-          status: { in: ['PENDING', 'ASSIGNED', 'IN_PROGRESS'] },
-        },
-      }),
-      this.prisma.assignment.count({
-        where: {
-          ...this.buildAssignmentBaseWhere(scope),
-          status: { in: ['PENDING', 'ASSIGNED', 'IN_PROGRESS'] },
-          dueAt: { lt: new Date() },
-        },
-      }),
-      this.prisma.activityEvent.findMany({
-        where: {
-          ...(scope.targetOrganizationId ? { organizationId: scope.targetOrganizationId } : {}),
-          ...(scope.scopedEmployeeIds ? { actorId: { in: scope.scopedEmployeeIds } } : {}),
-          occurredAt: { gte: window.startUtc, lte: window.endUtc },
-        },
-        select: { occurredAt: true },
-      }),
-    ]);
+    const [employees, currVisits, prevVisits, currAssignments, prevAssignments, allPendingAssignments, overdueAssignments, activityEvents] =
+      await Promise.all([
+        this.prisma.user.findMany({
+          where: employeeWhere,
+          select: { id: true, status: true, organizationId: true },
+        }),
+        this.prisma.visit.findMany({
+          where: visitCurrWhere,
+          select: {
+            status: true,
+            verificationStatus: true,
+            createdAt: true,
+            checkedOutAt: true,
+          },
+        }),
+        this.prisma.visit.findMany({
+          where: visitPrevWhere,
+          select: {
+            status: true,
+            verificationStatus: true,
+          },
+        }),
+        this.prisma.assignment.findMany({
+          where: assignmentCurrWhere,
+          select: { status: true, createdAt: true, completedAt: true },
+        }),
+        this.prisma.assignment.findMany({
+          where: assignmentPrevWhere,
+          select: { status: true },
+        }),
+        this.prisma.assignment.count({
+          where: {
+            ...this.buildAssignmentBaseWhere(scope),
+            status: { in: ['PENDING', 'ASSIGNED', 'IN_PROGRESS'] },
+          },
+        }),
+        this.prisma.assignment.count({
+          where: {
+            ...this.buildAssignmentBaseWhere(scope),
+            status: { in: ['PENDING', 'ASSIGNED', 'IN_PROGRESS'] },
+            dueAt: { lt: new Date() },
+          },
+        }),
+        this.prisma.activityEvent.findMany({
+          where: {
+            ...(scope.targetOrganizationId ? { organizationId: scope.targetOrganizationId } : {}),
+            ...(scope.scopedEmployeeIds ? { actorId: { in: scope.scopedEmployeeIds } } : {}),
+            occurredAt: { gte: window.startUtc, lte: window.endUtc },
+          },
+          select: { occurredAt: true },
+        }),
+      ]);
+
+    const fieldAgentScopeIds = scope.scopedEmployeeIds ?? employees.map((e) => e.id);
+    const [currAttendance, prevAttendance] =
+      fieldAgentScopeIds.length > 0
+        ? await Promise.all([
+            this.prisma.attendance.findMany({
+              where: this.buildAttendanceWhere(
+                { ...scope, scopedEmployeeIds: fieldAgentScopeIds },
+                window.startDateOnly,
+                window.endDateOnly,
+              ),
+              select: { userId: true, attendanceDate: true, status: true },
+            }),
+            this.prisma.attendance.findMany({
+              where: this.buildAttendanceWhere(
+                { ...scope, scopedEmployeeIds: fieldAgentScopeIds },
+                window.prevStartDateOnly,
+                window.prevEndDateOnly,
+              ),
+              select: { userId: true, attendanceDate: true, status: true },
+            }),
+          ])
+        : [[], []];
 
     const totalEmployees = employees.length;
     const activeEmployees = employees.filter((e) => e.status === 'ACTIVE').length;
@@ -594,7 +538,7 @@ export class AnalyticsService {
     const scope = await this.resolveScope(actor, query);
     const { window } = scope;
 
-    const [employees, records, teamComparisons] = await Promise.all([
+    const [employees, teamComparisons] = await Promise.all([
       this.prisma.user.findMany({
         where: this.buildEmployeeWhere(scope),
         orderBy: { firstName: 'asc' },
@@ -610,20 +554,29 @@ export class AnalyticsService {
           },
         },
       }),
-      this.prisma.attendance.findMany({
-        where: this.buildAttendanceWhere(scope, window.startDateOnly, window.endDateOnly),
-        orderBy: { attendanceDate: 'asc' },
-        select: {
-          userId: true,
-          attendanceDate: true,
-          status: true,
-          punchInAt: true,
-          punchOutAt: true,
-          totalMinutes: true,
-        },
-      }),
       this.buildTeamComparisons(scope),
     ]);
+
+    const fieldAgentIds = scope.scopedEmployeeIds ?? employees.map((e) => e.id);
+    const records =
+      fieldAgentIds.length > 0
+        ? await this.prisma.attendance.findMany({
+            where: this.buildAttendanceWhere(
+              { ...scope, scopedEmployeeIds: fieldAgentIds },
+              window.startDateOnly,
+              window.endDateOnly,
+            ),
+            orderBy: { attendanceDate: 'asc' },
+            select: {
+              userId: true,
+              attendanceDate: true,
+              status: true,
+              punchInAt: true,
+              punchOutAt: true,
+              totalMinutes: true,
+            },
+          })
+        : [];
 
     const presentRecords = records.filter((r) => r.status === AttendanceStatus.PRESENT).length;
     const absentRecords = records.filter((r) => r.status === AttendanceStatus.ABSENT).length;
@@ -782,6 +735,8 @@ export class AnalyticsService {
           status: true,
           verificationStatus: true,
           isWithinGeofence: true,
+          checkInLat: true,
+          checkInLng: true,
           checkedInAt: true,
           checkedOutAt: true,
           createdAt: true,
@@ -827,10 +782,13 @@ export class AnalyticsService {
     const geofenceEligible = visits.filter(
       (v) => v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT,
     );
-    const withinGeofenceCount = geofenceEligible.filter((v) => v.isWithinGeofence).length;
+    const geofenceEvaluated = geofenceEligible.filter(
+      (v) => v.checkInLat !== null && v.checkInLng !== null,
+    );
+    const withinGeofenceCount = geofenceEvaluated.filter((v) => v.isWithinGeofence).length;
     const geofenceComplianceRate =
-      geofenceEligible.length > 0
-        ? Math.round((withinGeofenceCount / geofenceEligible.length) * 1000) / 10
+      geofenceEvaluated.length > 0
+        ? Math.round((withinGeofenceCount / geofenceEvaluated.length) * 1000) / 10
         : 0;
 
     const completedWithTimes = visits.filter(
@@ -1116,7 +1074,7 @@ export class AnalyticsService {
     const scope = await this.resolveScope(actor, query);
     const { window } = scope;
 
-    const [employees, attendanceRows, visitRows, assignmentRows, teamComparisons] =
+    const [employees, visitRows, assignmentRows, teamComparisons] =
       await Promise.all([
         this.prisma.user.findMany({
           where: this.buildEmployeeWhere(scope),
@@ -1140,10 +1098,6 @@ export class AnalyticsService {
             },
           },
         }),
-        this.prisma.attendance.findMany({
-          where: this.buildAttendanceWhere(scope, window.startDateOnly, window.endDateOnly),
-          select: { userId: true, status: true, totalMinutes: true },
-        }),
         this.prisma.visit.findMany({
           where: this.buildVisitWhere(scope, window.startUtc, window.endUtc),
           select: {
@@ -1160,6 +1114,19 @@ export class AnalyticsService {
         }),
         this.buildTeamComparisons(scope),
       ]);
+
+    const workforceAgentIds = scope.scopedEmployeeIds ?? employees.map((e) => e.id);
+    const attendanceRows =
+      workforceAgentIds.length > 0
+        ? await this.prisma.attendance.findMany({
+            where: this.buildAttendanceWhere(
+              { ...scope, scopedEmployeeIds: workforceAgentIds },
+              window.startDateOnly,
+              window.endDateOnly,
+            ),
+            select: { userId: true, status: true, totalMinutes: true },
+          })
+        : [];
 
     const employeeScorecards = employees.map((emp) => {
       const empAtt = attendanceRows.filter((a) => a.userId === emp.id);
@@ -1333,43 +1300,110 @@ export class AnalyticsService {
       throw new ForbiddenException('Platform analytics is restricted to Super Admin');
     }
 
-    const scope = await this.resolveScope(actor, query);
-    const { window } = scope;
+    const window = resolveAnalyticsDateWindow({
+      preset: query.preset,
+      startDate: query.startDate,
+      endDate: query.endDate,
+      timezone: 'UTC',
+      timezoneScope: 'PLATFORM_UTC',
+    });
 
-    const [orgs, users, comparisons] = await Promise.all([
+    const [orgs, users, teams] = await Promise.all([
       this.prisma.organization.findMany({
         where: {
           deletedAt: null,
-          ...(scope.targetOrganizationId ? { id: scope.targetOrganizationId } : {}),
+          ...(query.organizationId ? { id: query.organizationId } : {}),
         },
         orderBy: { createdAt: 'asc' },
-        select: { id: true, name: true, isActive: true, createdAt: true },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          industry: true,
+          timezone: true,
+          isActive: true,
+          createdAt: true,
+        },
       }),
       this.prisma.user.findMany({
         where: {
           deletedAt: null,
-          ...(scope.targetOrganizationId ? { organizationId: scope.targetOrganizationId } : {}),
+          ...(query.organizationId ? { organizationId: query.organizationId } : {}),
         },
+        orderBy: { createdAt: 'asc' },
         select: {
           organizationId: true,
+          status: true,
+          createdAt: true,
           role: { select: { systemRole: true } },
         },
       }),
-      this.buildOrganizationComparisons(scope),
+      this.prisma.team.findMany({
+        where: {
+          deletedAt: null,
+          ...(query.organizationId ? { organizationId: query.organizationId } : {}),
+        },
+        select: { organizationId: true },
+      }),
     ]);
 
-    const growthByMonthMap = new Map<string, number>();
+    const orgGrowthMap = new Map<string, number>();
     for (const o of orgs) {
-      const monthKey = o.createdAt.toISOString().slice(0, 7);
-      growthByMonthMap.set(monthKey, (growthByMonthMap.get(monthKey) ?? 0) + 1);
+      if (!o.createdAt) continue;
+      const monthKey = new Date(o.createdAt).toISOString().slice(0, 7);
+      orgGrowthMap.set(monthKey, (orgGrowthMap.get(monthKey) ?? 0) + 1);
     }
 
-    let cumulative = 0;
-    const organizationGrowth = Array.from(growthByMonthMap.entries())
+    let orgCumulative = 0;
+    const organizationGrowth = Array.from(orgGrowthMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([month, added]) => {
-        cumulative += added;
-        return { month, added, cumulative };
+        orgCumulative += added;
+        return { month, added, cumulative: orgCumulative };
+      });
+
+    const userGrowthMap = new Map<string, number>();
+    for (const u of users) {
+      if (!u.createdAt) continue;
+      const monthKey = new Date(u.createdAt).toISOString().slice(0, 7);
+      userGrowthMap.set(monthKey, (userGrowthMap.get(monthKey) ?? 0) + 1);
+    }
+
+    let userCumulative = 0;
+    const userGrowth = Array.from(userGrowthMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, added]) => {
+        userCumulative += added;
+        return { month, added, cumulative: userCumulative };
+      });
+
+    const superAdminsCount = users.filter((u) => u.role.systemRole === SystemRole.SUPER_ADMIN).length;
+    const totalOrgAdmins = users.filter((u) => u.role.systemRole === SystemRole.ORGANIZATION_ADMIN).length;
+    const totalTeamLeaders = users.filter((u) => u.role.systemRole === SystemRole.TEAM_LEADER).length;
+    const totalEmployees = users.filter((u) => u.role.systemRole === SystemRole.FIELD_AGENT).length;
+
+    const organizationSummaries = [...orgs]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((org) => {
+        const orgUsers = users.filter((u) => u.organizationId === org.id);
+        const orgTeamsCount = teams.filter((t) => t.organizationId === org.id).length;
+        return {
+          id: org.id,
+          name: org.name,
+          slug: org.slug ?? '',
+          industry: org.industry ?? '',
+          timezone: org.timezone ?? 'UTC',
+          isActive: org.isActive,
+          createdAt: org.createdAt ? new Date(org.createdAt).toISOString() : '',
+          orgAdminsCount: orgUsers.filter(
+            (u) => u.role.systemRole === SystemRole.ORGANIZATION_ADMIN,
+          ).length,
+          teamLeadersCount: orgUsers.filter((u) => u.role.systemRole === SystemRole.TEAM_LEADER)
+            .length,
+          employeesCount: orgUsers.filter((u) => u.role.systemRole === SystemRole.FIELD_AGENT)
+            .length,
+          teamsCount: orgTeamsCount,
+        };
       });
 
     return {
@@ -1383,14 +1417,21 @@ export class AnalyticsService {
         totalOrganizations: orgs.length,
         activeOrganizations: orgs.filter((o) => o.isActive).length,
         suspendedOrganizations: orgs.filter((o) => !o.isActive).length,
-        totalOrgAdmins: users.filter((u) => u.role.systemRole === SystemRole.ORGANIZATION_ADMIN)
-          .length,
-        totalTeamLeaders: users.filter((u) => u.role.systemRole === SystemRole.TEAM_LEADER)
-          .length,
-        totalEmployees: users.filter((u) => u.role.systemRole === SystemRole.FIELD_AGENT).length,
+        totalUsers: users.length,
+        totalOrgAdmins,
+        totalTeamLeaders,
+        totalEmployees,
+        totalTeams: teams.length,
       },
       organizationGrowth,
-      organizationComparisons: comparisons,
+      userGrowth,
+      roleDistribution: [
+        { role: 'Organization Admins', count: totalOrgAdmins },
+        { role: 'Team Leaders', count: totalTeamLeaders },
+        { role: 'Field Employees', count: totalEmployees },
+        { role: 'Super Admins', count: superAdminsCount },
+      ],
+      organizationSummaries,
     };
   }
 
@@ -1399,6 +1440,9 @@ export class AnalyticsService {
     section: AnalyticsExportSection,
     query: AnalyticsQueryDto,
   ): Promise<{ filename: string; csv: string }> {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot export operational analytics reports');
+    }
     let headers: string[] = [];
     let rows: Array<Array<string | number | null>> = [];
 
@@ -1524,28 +1568,9 @@ export class AnalyticsService {
         break;
       }
       case 'platform': {
-        const data = await this.getPlatformAnalytics(actor, query);
-        headers = [
-          'Organization',
-          'Status',
-          'Team Leaders',
-          'Employees',
-          'Attendance Rate (%)',
-          'Completed Visits',
-          'Verification Rate (%)',
-          'Assignment Completion (%)',
-        ];
-        rows = data.organizationComparisons.map((r) => [
-          r.name,
-          r.isActive ? 'ACTIVE' : 'SUSPENDED',
-          r.teamLeadersCount,
-          r.employeesCount,
-          r.attendanceRate,
-          r.completedVisits,
-          r.visitVerificationRate,
-          r.assignmentCompletionRate,
-        ]);
-        break;
+        throw new ForbiddenException(
+          'Platform owners cannot export tenant operational CSV datasets via /analytics/export',
+        );
       }
     }
 
@@ -1569,15 +1594,15 @@ export class AnalyticsService {
     actor: AuthenticatedUser,
     query: AnalyticsQueryDto,
   ): Promise<ResolvedAnalyticsScope> {
-    const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization operational analytics');
+    }
 
-    if (!isSuperAdmin && query.organizationId && query.organizationId !== actor.organizationId) {
+    if (query.organizationId && query.organizationId !== actor.organizationId) {
       throw new ForbiddenException('Cross-organization analytics access is denied');
     }
 
-    const targetOrganizationId = isSuperAdmin
-      ? query.organizationId
-      : this.scopeService.requireOrganizationId(actor);
+    const targetOrganizationId = this.scopeService.requireOrganizationId(actor);
 
     let scopedTeamIds: string[] | undefined;
     let scopedEmployeeIds: string[] | undefined;
@@ -1868,11 +1893,11 @@ export class AnalyticsService {
     const [users, attendanceRows, visitRows, assignmentRows] = await Promise.all([
       this.prisma.user.findMany({
         where: { deletedAt: null },
-        select: { organizationId: true, role: { select: { systemRole: true } } },
+        select: { id: true, organizationId: true, role: { select: { systemRole: true } } },
       }),
       this.prisma.attendance.findMany({
         where: { attendanceDate: { gte: window.startDateOnly, lte: window.endDateOnly } },
-        select: { organizationId: true, status: true },
+        select: { userId: true, organizationId: true, status: true },
       }),
       this.prisma.visit.findMany({
         where: { deletedAt: null, createdAt: { gte: window.startUtc, lte: window.endUtc } },
@@ -1889,11 +1914,16 @@ export class AnalyticsService {
       const teamLeadersCount = orgUsers.filter(
         (u) => u.role.systemRole === SystemRole.TEAM_LEADER,
       ).length;
-      const employeesCount = orgUsers.filter(
-        (u) => u.role.systemRole === SystemRole.FIELD_AGENT,
-      ).length;
+      const fieldAgentIdSet = new Set(
+        orgUsers
+          .filter((u) => u.role.systemRole === SystemRole.FIELD_AGENT)
+          .map((u) => u.id),
+      );
+      const employeesCount = fieldAgentIdSet.size;
 
-      const orgAtt = attendanceRows.filter((a) => a.organizationId === org.id);
+      const orgAtt = attendanceRows.filter(
+        (a) => a.organizationId === org.id && fieldAgentIdSet.has(a.userId),
+      );
       const orgAttended = orgAtt.filter(
         (a) =>
           a.status === AttendanceStatus.PRESENT ||

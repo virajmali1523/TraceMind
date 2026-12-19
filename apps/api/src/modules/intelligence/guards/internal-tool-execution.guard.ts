@@ -88,8 +88,13 @@ export class InternalToolExecutionGuard implements CanActivate {
       throw new UnauthorizedException('Authenticated user is no longer active');
     }
 
-    if (dbUser.role.systemRole === SystemRole.FIELD_AGENT) {
-      throw new ForbiddenException('Field employees cannot execute web AI tools');
+    if (
+      dbUser.role.systemRole === SystemRole.FIELD_AGENT ||
+      dbUser.role.systemRole === SystemRole.SUPER_ADMIN
+    ) {
+      throw new ForbiddenException(
+        'Your role is not permitted to execute operational AI tools',
+      );
     }
 
     if (

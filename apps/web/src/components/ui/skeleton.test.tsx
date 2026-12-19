@@ -10,6 +10,8 @@ import {
   DetailDrawerSkeleton,
   HierarchySkeleton,
   IntelligenceWorkspaceSkeleton,
+  PlatformDirectorySkeleton,
+  WorkforceDirectorySkeleton,
 } from './skeleton-presets';
 import { EmptyState, ErrorState } from './states';
 
@@ -37,11 +39,26 @@ test('Layout-matched skeleton presets mark loading regions with aria-busy withou
     <IntelligenceWorkspaceSkeleton key="chat" mode="chat" />,
     <IntelligenceWorkspaceSkeleton key="anomalies" mode="anomalies" />,
     <IntelligenceWorkspaceSkeleton key="reports" mode="reports" />,
+    <PlatformDirectorySkeleton
+      key="platform-orgs"
+      withAction
+      headers={['Organization', 'Administered Scale', 'Tier', 'Created & TZ', 'Status', 'Actions']}
+    />,
+    <WorkforceDirectorySkeleton key="workforce" rows={6} showActions />,
   ]) {
     const html = renderToStaticMarkup(node);
     assert.match(html, /aria-busy="true"/);
     assert.doesNotMatch(html, /<button\b|<input\b|<a\b/);
   }
+
+  const platformHtml = renderToStaticMarkup(
+    <PlatformDirectorySkeleton
+      withAction
+      headers={['Organization', 'Administered Scale', 'Tier', 'Created & TZ', 'Status', 'Actions']}
+    />,
+  );
+  assert.equal((platformHtml.match(/role="status"/g) ?? []).length, 1);
+  assert.match(platformHtml, /<th[^>]*scope="col"[^>]*>Administered Scale<\/th>/);
 });
 
 test('DataTable cleanly separates initial loading, background refetch, empty, and loaded states', () => {

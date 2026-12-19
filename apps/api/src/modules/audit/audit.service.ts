@@ -15,6 +15,22 @@ export interface RecordAuditInput {
   afterState?: Record<string, unknown> | null;
 }
 
+const PLATFORM_GOVERNANCE_AUDIT_ACTIONS = [
+  'platform.organization_created',
+  'platform.organization_activated',
+  'platform.organization_suspended',
+  'platform.settings_updated',
+  'platform.ai_quota_updated',
+  'auth.organization_registered',
+  'auth.login_succeeded',
+  'auth.login_failed',
+  'auth.account_locked',
+  'auth.logout',
+  'auth.password_reset_requested',
+  'auth.password_reset_completed',
+  'auth.web_access_denied',
+] as const;
+
 @Injectable()
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
@@ -33,6 +49,59 @@ export class AuditService {
         afterState: (input.afterState as Prisma.InputJsonValue | undefined) ?? Prisma.JsonNull,
       },
     });
+  }
+
+  async findPlatformGovernanceAudit(query: PaginationQueryDto) {
+    const skip = (query.page - 1) * query.limit;
+    const where: Prisma.AuditLogWhereInput = {
+      action: { in: [...PLATFORM_GOVERNANCE_AUDIT_ACTIONS] },
+      ...(query.search
+        ? {
+            OR: [
+              { action: { contains: query.search, mode: 'insensitive' } },
+              { resourceType: { contains: query.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const [rows, total] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: query.sortOrder },
+        skip,
+        take: query.limit,
+        select: {
+          id: true,
+          organizationId: true,
+          actorId: true,
+          action: true,
+          resourceType: true,
+          resourceId: true,
+          ipAddress: true,
+          createdAt: true,
+          actor: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+            },
+          },
+        },
+      }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+
+    return {
+      items: rows,
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: Math.ceil(total / query.limit) || 1,
+      },
+    };
   }
 
   async findByOrganization(organizationId: string | undefined, query: PaginationQueryDto) {

@@ -1123,8 +1123,12 @@ export class AIRecommendationService {
   // ==========================================================================
 
   private ensureWebActor(actor: AuthenticatedUser): void {
-    if (actor.role === SystemRole.FIELD_AGENT || actor.platform !== 'web') {
-      throw new ForbiddenException('Field Agents do not have access to Smart Recommendations.');
+    if (
+      actor.role === SystemRole.SUPER_ADMIN ||
+      actor.role === SystemRole.FIELD_AGENT ||
+      actor.platform !== 'web'
+    ) {
+      throw new ForbiddenException('Your role does not have access to Smart Recommendations.');
     }
   }
 

@@ -24,7 +24,7 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Missing authenticated user context');
     }
 
-    if (user.role === SystemRole.SUPER_ADMIN || requiredRoles.includes(user.role)) {
+    if (requiredRoles.includes(user.role)) {
       return true;
     }
 

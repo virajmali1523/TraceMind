@@ -146,17 +146,23 @@ async function main() {
     });
   }
 
-  const superAdminPerms = SYSTEM_ROLE_PERMISSIONS[SystemRole.SUPER_ADMIN]
+  const superAdminPermIds = SYSTEM_ROLE_PERMISSIONS[SystemRole.SUPER_ADMIN]
     .map((code) => permissionMap.get(code))
-    .filter((id): id is string => Boolean(id))
-    .map((permissionId) => ({
-      roleId: superAdminRole.id,
-      permissionId,
-    }));
+    .filter((id): id is string => Boolean(id));
 
-  if (superAdminPerms.length > 0) {
+  await prisma.rolePermission.deleteMany({
+    where: {
+      roleId: superAdminRole.id,
+      ...(superAdminPermIds.length > 0 ? { permissionId: { notIn: superAdminPermIds } } : {}),
+    },
+  });
+
+  if (superAdminPermIds.length > 0) {
     await prisma.rolePermission.createMany({
-      data: superAdminPerms,
+      data: superAdminPermIds.map((permissionId) => ({
+        roleId: superAdminRole.id,
+        permissionId,
+      })),
       skipDuplicates: true,
     });
   }

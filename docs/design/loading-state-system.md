@@ -47,8 +47,11 @@ Source: [apps/web/src/components/ui/skeleton-presets.tsx](../../apps/web/src/com
 | `MapSkeleton` | Non-interactive MapLibre viewport overlay cleared on `map.on('load')` |
 | `DetailDrawerSkeleton` | Structured modal/drawer field summary + description blocks (replaces inappropriate full-page skeletons inside drawers) |
 | `TableSkeleton` | Semantic `<th scope="col">` table skeleton accepting `headers`, `headerClasses`, `rows`, `columns`, `aria-busy="true"`, and `sr-only` loading label |
-| `DashboardSkeleton` | Role dashboard KPI grid, summary cards, and quick-action block |
-| `HierarchySkeleton` | Multi-team collapsible hierarchy groups and agent cards |
+| `DashboardSkeleton` | Role-aware `/dashboard` skeleton (`role?: SystemRole`): renders neutral auth-safe placeholder during session restoration (`AppShell`) and matches governance-scoped `Platform Overview` (Phase 2C.3.4A), `Operational Overview`, and `Team Overview` (with `MyAttendanceCardSkeleton`, KPIs, charts, status/AI panels) once role is resolved |
+| `MyAttendanceCardSkeleton` | Matches `MyAttendanceCard` (`My Attendance` status header, `Punch In/Out` action button, 4 shift telemetry cards, disclosure/history footer) without replacing the surrounding dashboard during interactive geolocation capture or submissions |
+| `PlatformDirectorySkeleton` | Header + 4 `KpiCardSkeleton`s + `FilterBarSkeleton` + column-matched `TableSkeleton` + pagination shimmer bar (`role="status"` strictly on `TableSkeleton` to avoid duplicate announcements) used on `/platform/organizations` and `/platform/users` |
+| `HierarchySkeleton` | Multi-team collapsible hierarchy groups, role-scoped KPI summary strip, filter bar, and 36px-compliant team/member placeholders |
+| `WorkforceDirectorySkeleton` | `/workforce` route placeholder matching role header, KPI strip, segmented directory/team tabs, filter bar, and 6-column paginated table |
 | `ConversationListSkeleton` | Ask TraceMind thread sidebar placeholder |
 | `MessageHistorySkeleton` | Alternating user/assistant chat bubble placeholders |
 | `ReportPreviewSkeleton` | Briefing and AI Report detail/section preview pane |
@@ -62,10 +65,13 @@ Source: [apps/web/src/components/ui/skeleton-presets.tsx](../../apps/web/src/com
 
 Dedicated `loading.tsx` files inside `apps/web/src/app/(dashboard)/` render inside `<AppShell>` so the persistent Sidebar and Header stay mounted during route transitions:
 
-- [apps/web/src/app/(dashboard)/loading.tsx](../../apps/web/src/app/(dashboard)/loading.tsx): Default table-workspace boundary covering `/platform/organizations`, `/platform/users`, `/workforce`, `/customers`, and `/assignments`.
+- [apps/web/src/app/(dashboard)/loading.tsx](../../apps/web/src/app/(dashboard)/loading.tsx): Default table-workspace boundary covering `/customers` and `/assignments`.
+- [apps/web/src/app/(dashboard)/platform/organizations/loading.tsx](../../apps/web/src/app/(dashboard)/platform/organizations/loading.tsx)
+- [apps/web/src/app/(dashboard)/platform/users/loading.tsx](../../apps/web/src/app/(dashboard)/platform/users/loading.tsx)
 - [apps/web/src/app/(dashboard)/dashboard/loading.tsx](../../apps/web/src/app/(dashboard)/dashboard/loading.tsx)
 - [apps/web/src/app/(dashboard)/hierarchy/loading.tsx](../../apps/web/src/app/(dashboard)/hierarchy/loading.tsx)
-- [apps/web/src/app/(dashboard)/attendance/loading.tsx](../../apps/web/src/app/(dashboard)/attendance/loading.tsx)
+- [apps/web/src/app/(dashboard)/workforce/loading.tsx](../../apps/web/src/app/(dashboard)/workforce/loading.tsx) (renders `WorkforceDirectorySkeleton`)
+- [apps/web/src/app/(dashboard)/attendance/loading.tsx](../../apps/web/src/app/(dashboard)/attendance/loading.tsx) (matches `PageHeaderSkeleton`, role/scope segmented tab placeholders, `MyAttendanceCardSkeleton`, `KpiCardSkeleton`, `5`-input `FilterBarSkeleton`, and `7`-column `TableSkeleton`)
 - [apps/web/src/app/(dashboard)/visits/loading.tsx](../../apps/web/src/app/(dashboard)/visits/loading.tsx)
 - [apps/web/src/app/(dashboard)/analytics/loading.tsx](../../apps/web/src/app/(dashboard)/analytics/loading.tsx)
 - [apps/web/src/app/(dashboard)/intelligence/loading.tsx](../../apps/web/src/app/(dashboard)/intelligence/loading.tsx)

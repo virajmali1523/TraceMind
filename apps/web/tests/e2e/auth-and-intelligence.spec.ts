@@ -65,13 +65,7 @@ test.describe('TraceMind Browser E2E — Role Auth, Security, Intelligence & Exp
     await expect(page.getByText(/Platform AI service health/i)).toBeVisible();
 
     await page.goto('/intelligence');
-    await expect(page.getByRole('tablist', { name: 'Intelligence workspaces' })).toBeVisible();
-    await page.getByRole('button', { name: 'Diagnostics', exact: true }).click();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByText('Platform AI Diagnostics')).toBeVisible();
-    // Escape key closes accessible Modal
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(page).toHaveURL(/\/dashboard/);
 
     expect(errors).toEqual([]);
   });

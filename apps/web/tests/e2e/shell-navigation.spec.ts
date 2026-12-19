@@ -55,6 +55,23 @@ test.describe('Phase 2C.3.2 Application Shell & Navigation Regressions', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await login(page, ACCOUNTS.superAdmin);
 
+    const saNav = page.locator('#sidebar-navigation');
+    await expect(saNav.getByRole('link', { name: 'Organizations', exact: true })).toBeVisible();
+    await expect(saNav.getByRole('link', { name: 'Global Users', exact: true })).toBeVisible();
+    await expect(saNav.getByRole('link', { name: 'Hierarchy', exact: true })).toBeVisible();
+    await expect(saNav.getByRole('link', { name: 'Platform Analytics', exact: true })).toBeVisible();
+    for (const hiddenItem of [
+      'Workforce',
+      'Customers',
+      'Assignments',
+      'Attendance',
+      'Visits',
+      'Live Tracking',
+      'AI Intelligence',
+    ]) {
+      await expect(saNav.getByRole('link', { name: hiddenItem, exact: true })).toHaveCount(0);
+    }
+
     // Notification popover Escape dismissal & focus restoration
     const notifBtn = page.getByRole('button', { name: /notifications/i });
     await expect(notifBtn).toHaveAttribute('aria-expanded', 'false');

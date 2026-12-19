@@ -100,14 +100,14 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     href: '/attendance',
     icon: CalendarClock,
     section: 'Field Operations',
-    roles: [SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
+    roles: [SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
   },
   {
     label: 'Visits',
     href: '/visits',
     icon: ClipboardCheck,
     section: 'Field Operations',
-    roles: [SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
+    roles: [SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
   },
   {
     label: 'Live Tracking',
@@ -122,7 +122,7 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     href: '/analytics',
     icon: BarChart3,
     section: 'Intelligence',
-    roles: [SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
+    roles: [SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
   },
   {
     label: 'Activity',
@@ -136,7 +136,14 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     href: '/intelligence',
     icon: Sparkles,
     section: 'Intelligence',
-    roles: [SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
+    roles: [SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
+  },
+  {
+    label: 'Platform Analytics',
+    href: '/analytics',
+    icon: BarChart3,
+    section: 'Administration',
+    roles: [SystemRole.SUPER_ADMIN],
   },
   {
     label: 'Settings',

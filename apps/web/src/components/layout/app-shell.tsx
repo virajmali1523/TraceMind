@@ -12,6 +12,16 @@ import { Sidebar } from './sidebar';
 const SIDEBAR_STORAGE_KEY = 'tm.sidebar.collapsed';
 const SIDEBAR_EVENT = 'tm:sidebar-collapsed';
 
+const SUPER_ADMIN_BLOCKED_PREFIXES = [
+  '/workforce',
+  '/customers',
+  '/assignments',
+  '/attendance',
+  '/visits',
+  '/live-tracking',
+  '/intelligence',
+] as const;
+
 function subscribeSidebarState(callback: () => void) {
   window.addEventListener('storage', callback);
   window.addEventListener(SIDEBAR_EVENT, callback);
@@ -58,6 +68,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }, 0);
   }, []);
 
+  const isSuperAdminBlockedRoute =
+    user?.role === SystemRole.SUPER_ADMIN &&
+    Boolean(pathname && SUPER_ADMIN_BLOCKED_PREFIXES.some((prefix) => pathname.startsWith(prefix)));
+  const isNonPlatformBlocked =
+    Boolean(user && pathname?.startsWith('/platform') && user.role !== SystemRole.SUPER_ADMIN);
+  const isTeamLeaderSettingsBlocked =
+    Boolean(user && pathname?.startsWith('/settings') && user.role === SystemRole.TEAM_LEADER);
+
   React.useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       router.replace('/login');
@@ -71,20 +89,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    if (!isLoading && user && pathname?.startsWith('/platform') && user.role !== SystemRole.SUPER_ADMIN) {
-      router.replace('/dashboard');
-      return;
-    }
-
-    if (
-      !isLoading &&
-      user &&
-      pathname?.startsWith('/settings') &&
-      user.role === SystemRole.TEAM_LEADER
-    ) {
+    if (!isLoading && (isNonPlatformBlocked || isTeamLeaderSettingsBlocked || isSuperAdminBlockedRoute)) {
       router.replace('/dashboard');
     }
-  }, [isLoading, isAuthenticated, user, pathname, router, logout]);
+  }, [
+    isLoading,
+    isAuthenticated,
+    user,
+    router,
+    logout,
+    isNonPlatformBlocked,
+    isTeamLeaderSettingsBlocked,
+    isSuperAdminBlockedRoute,
+  ]);
 
   if (isLoading) {
     return (
@@ -96,7 +113,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!isAuthenticated || user?.role === SystemRole.FIELD_AGENT) {
+  if (
+    !isAuthenticated ||
+    user?.role === SystemRole.FIELD_AGENT ||
+    isNonPlatformBlocked ||
+    isTeamLeaderSettingsBlocked ||
+    isSuperAdminBlockedRoute
+  ) {
     return null;
   }
 

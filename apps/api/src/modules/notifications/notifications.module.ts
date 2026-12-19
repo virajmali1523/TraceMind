@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Prisma } from '@prisma/client';
-import { AuthenticatedUser, NotificationChannel } from '@tracemind/shared-types';
+import { AuthenticatedUser, NotificationChannel, SystemRole } from '@tracemind/shared-types';
 import { AllowPlatforms } from '@/common/decorators/platform.decorator';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
@@ -34,15 +34,46 @@ export interface CreateInAppNotificationInput {
 export class NotificationsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private buildActorFilter(
+    actor: Pick<AuthenticatedUser, 'id' | 'organizationId' | 'role'>,
+  ): Prisma.NotificationWhereInput {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      return {
+        userId: actor.id,
+        organizationId: null,
+        AND: [
+          {
+            OR: [
+              { actionUrl: null },
+              {
+                AND: [
+                  { NOT: { actionUrl: { startsWith: '/intelligence' } } },
+                  { NOT: { actionUrl: { startsWith: '/visits' } } },
+                  { NOT: { actionUrl: { startsWith: '/attendance' } } },
+                  { NOT: { actionUrl: { startsWith: '/assignments' } } },
+                  { NOT: { actionUrl: { startsWith: '/customers' } } },
+                  { NOT: { actionUrl: { startsWith: '/workforce' } } },
+                  { NOT: { actionUrl: { startsWith: '/live-tracking' } } },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    return {
+      userId: actor.id,
+      ...(actor.organizationId ? { organizationId: actor.organizationId } : {}),
+    };
+  }
+
   async findForUser(
     actor: Pick<AuthenticatedUser, 'id' | 'organizationId' | 'role'>,
     query: PaginationQueryDto,
   ) {
     const skip = (query.page - 1) * query.limit;
-    const where: Prisma.NotificationWhereInput = {
-      userId: actor.id,
-      ...(actor.organizationId ? { organizationId: actor.organizationId } : {}),
-    };
+    const where = this.buildActorFilter(actor);
 
     const [items, total, unreadCount] = await Promise.all([
       this.prisma.notification.findMany({
@@ -90,12 +121,14 @@ export class NotificationsService {
     }
   }
 
-  async markAsRead(actor: Pick<AuthenticatedUser, 'id' | 'organizationId'>, notificationId: string) {
+  async markAsRead(
+    actor: Pick<AuthenticatedUser, 'id' | 'organizationId' | 'role'>,
+    notificationId: string,
+  ) {
     const existing = await this.prisma.notification.findFirst({
       where: {
+        ...this.buildActorFilter(actor),
         id: notificationId,
-        userId: actor.id,
-        ...(actor.organizationId ? { organizationId: actor.organizationId } : {}),
       },
     });
     if (!existing) {

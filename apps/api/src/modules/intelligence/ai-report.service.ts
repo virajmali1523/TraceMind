@@ -1360,8 +1360,12 @@ export class AIReportService {
   }
 
   private ensureWebActor(actor: AuthenticatedUser): void {
-    if (actor.role === SystemRole.FIELD_AGENT || actor.platform !== 'web') {
-      throw new ForbiddenException('Field Agents do not have access to AI Reports.');
+    if (
+      actor.role === SystemRole.SUPER_ADMIN ||
+      actor.role === SystemRole.FIELD_AGENT ||
+      actor.platform !== 'web'
+    ) {
+      throw new ForbiddenException('Your role does not have access to operational AI Reports.');
     }
   }
 
@@ -1505,7 +1509,7 @@ export class AIReportService {
       requestedByUserId: string | null;
     },
   ): Promise<boolean> {
-    if (actor.role === SystemRole.SUPER_ADMIN) return true;
+    if (actor.role === SystemRole.SUPER_ADMIN) return false;
     if (!actor.organizationId || report.organizationId !== actor.organizationId) return false;
     if (report.scopeType === AIBriefingScopeType.PLATFORM) return false;
     if (actor.role === SystemRole.ORGANIZATION_ADMIN) return true;
@@ -1583,8 +1587,8 @@ export class AIReportService {
     });
     if (!user || !user.role.systemRole) return null;
     const sysRole = user.role.systemRole as SystemRole;
-    if (sysRole === SystemRole.FIELD_AGENT) return null;
-    if (sysRole !== SystemRole.SUPER_ADMIN && (!user.organization || !user.organization.isActive)) {
+    if (sysRole === SystemRole.FIELD_AGENT || sysRole === SystemRole.SUPER_ADMIN) return null;
+    if (!user.organization || !user.organization.isActive) {
       return null;
     }
 

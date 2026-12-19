@@ -37,6 +37,7 @@ const STATUS_VARIANT_MAP: Record<string, BadgeVariant> = {
   PENDING: 'info',
   ASSIGNED: 'info',
   SCHEDULED: 'info',
+  INVITED: 'info',
   INFO: 'info',
   INSIDE_GEOFENCE: 'success',
 

@@ -37,12 +37,12 @@ export class VisitsService {
   ) {}
 
   async findAll(actor: AuthenticatedUser, query: VisitsQueryDto) {
-    const skip = (query.page - 1) * query.limit;
-    const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization customer visits');
+    }
 
-    const targetOrgId = isSuperAdmin
-      ? query.organizationId
-      : this.scopeService.requireOrganizationId(actor);
+    const skip = (query.page - 1) * query.limit;
+    const targetOrgId = this.scopeService.requireOrganizationId(actor);
 
     let scopedAgentIds: string[] | undefined;
 
@@ -159,16 +159,16 @@ export class VisitsService {
   }
 
   async findOne(actor: AuthenticatedUser, id: string) {
-    const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
-    const organizationId = isSuperAdmin
-      ? undefined
-      : this.scopeService.requireOrganizationId(actor);
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization customer visits');
+    }
+    const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const visit = await this.prisma.visit.findFirst({
       where: {
         id,
         deletedAt: null,
-        ...(organizationId ? { organizationId } : {}),
+        organizationId,
       },
       include: {
         organization: { select: { id: true, name: true, slug: true } },

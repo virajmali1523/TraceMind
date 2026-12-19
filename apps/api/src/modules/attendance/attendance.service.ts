@@ -13,6 +13,10 @@ import {
 } from '@tracemind/shared-types';
 import { AuthorizationScopeService } from '@/common/auth/authorization-scope.service';
 import { PrismaService } from '@/database/prisma.service';
+import {
+  formatDateKeyInTimezone,
+  sanitizeTimezone,
+} from '@/modules/analytics/analytics-date.util';
 import { AuditService } from '@/modules/audit/audit.service';
 import { AttendancePunchDto, AttendanceQueryDto } from './dto/attendance.dto';
 
@@ -24,45 +28,165 @@ export class AttendanceService {
     private readonly auditService: AuditService,
   ) {}
 
-  async findAll(actor: AuthenticatedUser, query: AttendanceQueryDto) {
-    const skip = (query.page - 1) * query.limit;
-    const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
+  async getMyToday(actor: AuthenticatedUser) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization attendance records');
+    }
+    if (actor.role !== SystemRole.TEAM_LEADER && actor.role !== SystemRole.FIELD_AGENT) {
+      throw new ForbiddenException('Personal daily attendance is available only for Team Leaders and Field Agents');
+    }
+    this.assertPlatformAllowedForSelfAttendance(actor);
 
-    const targetOrgId = isSuperAdmin
-      ? query.organizationId
-      : this.scopeService.requireOrganizationId(actor);
+    const organizationId = this.scopeService.requireOrganizationId(actor);
+    const org = await this.prisma.organization.findFirst({
+      where: { id: organizationId, deletedAt: null },
+      select: { id: true, name: true, timezone: true, workdayStartHour: true, workdayEndHour: true, isActive: true },
+    });
+    if (!org || !org.isActive) {
+      throw new ForbiddenException('Organization is inactive or unavailable');
+    }
 
-    let scopedUserIds: string[] | undefined;
+    const tz = sanitizeTimezone(org.timezone);
+    const now = new Date();
+    const todayKey = formatDateKeyInTimezone(now, tz);
+    const attendanceDate = new Date(`${todayKey}T00:00:00.000Z`);
 
-    if (actor.role === SystemRole.TEAM_LEADER) {
-      const scope = await this.scopeService.getTeamLeaderScope(actor);
-      if (query.teamId && !scope.teamIds.includes(query.teamId)) {
-        throw new ForbiddenException('You can only filter attendance for your own team(s)');
-      }
-      if (query.userId && !scope.employeeIds.includes(query.userId)) {
-        throw new ForbiddenException('You can only filter attendance for employees in your team');
-      }
-      scopedUserIds = query.userId ? [query.userId] : scope.employeeIds;
-    } else if (actor.role === SystemRole.FIELD_AGENT) {
-      scopedUserIds = [actor.id];
-    } else if (query.teamId) {
-      const teamMembers = await this.prisma.teamMember.findMany({
-        where: {
-          teamId: query.teamId,
-          ...(targetOrgId ? { organizationId: targetOrgId } : {}),
-          user: {
-            deletedAt: null,
-            role: { systemRole: SystemRole.FIELD_AGENT },
+    const record = await this.prisma.attendance.findFirst({
+      where: {
+        organizationId,
+        userId: actor.id,
+        attendanceDate,
+      },
+      include: {
+        organization: { select: { id: true, name: true, slug: true, timezone: true } },
+        user: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            employeeCode: true,
+            jobTitle: true,
+            role: { select: { systemRole: true } },
           },
         },
-        select: { userId: true },
-      });
-      const memberIds = teamMembers.map((m) => m.userId);
-      scopedUserIds = query.userId
-        ? memberIds.filter((id) => id === query.userId)
-        : memberIds;
-    } else if (query.userId) {
-      scopedUserIds = [query.userId];
+      },
+    });
+
+    return {
+      dateKey: todayKey,
+      timezone: tz,
+      workdayStartHour: org.workdayStartHour,
+      workdayEndHour: org.workdayEndHour,
+      record: record ?? null,
+    };
+  }
+
+  async findAll(actor: AuthenticatedUser, query: AttendanceQueryDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization attendance records');
+    }
+
+    const skip = (query.page - 1) * query.limit;
+    const targetOrgId = this.scopeService.requireOrganizationId(actor);
+
+    let scopedUserIds: string[] | undefined;
+    let roleFilter: SystemRole | { in: SystemRole[] } | undefined;
+
+    if (actor.role === SystemRole.TEAM_LEADER) {
+      const requestedScope = query.scope ?? 'team';
+      if (requestedScope === 'self') {
+        if (query.teamId) {
+          throw new ForbiddenException('Team filter cannot be applied to personal attendance');
+        }
+        if (query.userId && query.userId !== actor.id) {
+          throw new ForbiddenException('You can only access your own attendance in self view');
+        }
+        if (query.role && query.role !== SystemRole.TEAM_LEADER) {
+          throw new ForbiddenException('Role filter is not permitted on self attendance');
+        }
+        scopedUserIds = [actor.id];
+      } else {
+        const scope = await this.scopeService.getTeamLeaderScope(actor);
+        if (query.teamId && !scope.teamIds.includes(query.teamId)) {
+          throw new ForbiddenException('You can only filter attendance for your own team(s)');
+        }
+        if (query.role && query.role !== SystemRole.FIELD_AGENT) {
+          throw new ForbiddenException('You cannot inspect attendance of other Team Leaders');
+        }
+
+        if (requestedScope === 'all') {
+          const allowedIds = Array.from(new Set([actor.id, ...scope.employeeIds]));
+          if (query.userId && !allowedIds.includes(query.userId)) {
+            throw new ForbiddenException('You can only filter attendance within your authorized scope');
+          }
+          scopedUserIds = query.userId ? [query.userId] : allowedIds;
+        } else {
+          if (query.userId && !scope.employeeIds.includes(query.userId)) {
+            throw new ForbiddenException('You can only filter attendance for employees in your team');
+          }
+          let teamFilteredIds = scope.employeeIds;
+          if (query.teamId) {
+            const members = await this.prisma.teamMember.findMany({
+              where: {
+                teamId: query.teamId,
+                organizationId: targetOrgId,
+                user: { deletedAt: null, role: { systemRole: SystemRole.FIELD_AGENT } },
+              },
+              select: { userId: true },
+            });
+            teamFilteredIds = members.map((m) => m.userId);
+          }
+          scopedUserIds = query.userId
+            ? teamFilteredIds.filter((id) => id === query.userId)
+            : teamFilteredIds;
+        }
+      }
+    } else if (actor.role === SystemRole.FIELD_AGENT) {
+      if (query.userId && query.userId !== actor.id) {
+        throw new ForbiddenException('You can only access your own attendance records');
+      }
+      scopedUserIds = [actor.id];
+    } else {
+      // ORGANIZATION_ADMIN: allowed to inspect TEAM_LEADER and FIELD_AGENT within own organization
+      if (query.role && query.role !== SystemRole.TEAM_LEADER && query.role !== SystemRole.FIELD_AGENT) {
+        throw new ForbiddenException(
+          'Attendance role filter only supports TEAM_LEADER or FIELD_AGENT accounts',
+        );
+      }
+      roleFilter = query.role
+        ? query.role
+        : { in: [SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT] };
+
+      if (query.teamId) {
+        const [teamMembers, ledTeam] = await Promise.all([
+          this.prisma.teamMember.findMany({
+            where: {
+              teamId: query.teamId,
+              organizationId: targetOrgId,
+              user: { deletedAt: null, role: { systemRole: roleFilter } },
+            },
+            select: { userId: true },
+          }),
+          this.prisma.team.findFirst({
+            where: { id: query.teamId, organizationId: targetOrgId, deletedAt: null },
+            select: { leaderId: true },
+          }),
+        ]);
+        const memberSet = new Set(teamMembers.map((m) => m.userId));
+        if (
+          ledTeam?.leaderId &&
+          (!query.role || query.role === SystemRole.TEAM_LEADER)
+        ) {
+          memberSet.add(ledTeam.leaderId);
+        }
+        const memberIds = Array.from(memberSet);
+        scopedUserIds = query.userId
+          ? memberIds.filter((id) => id === query.userId)
+          : memberIds;
+      } else if (query.userId) {
+        scopedUserIds = [query.userId];
+      }
     }
 
     const dateFilter: Prisma.DateTimeFilter = {};
@@ -73,23 +197,26 @@ export class AttendanceService {
       dateFilter.lte = this.toDateOnly(new Date(query.endDate));
     }
 
+    const userWhere: Prisma.UserWhereInput = {
+      ...(roleFilter ? { role: { systemRole: roleFilter } } : {}),
+      ...(query.search
+        ? {
+            OR: [
+              { firstName: { contains: query.search, mode: 'insensitive' } },
+              { lastName: { contains: query.search, mode: 'insensitive' } },
+              { email: { contains: query.search, mode: 'insensitive' } },
+              { employeeCode: { contains: query.search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
     const where: Prisma.AttendanceWhereInput = {
-      ...(targetOrgId ? { organizationId: targetOrgId } : {}),
+      organizationId: targetOrgId,
       ...(scopedUserIds !== undefined ? { userId: { in: scopedUserIds } } : {}),
       ...(query.status ? { status: query.status } : {}),
       ...(query.startDate || query.endDate ? { attendanceDate: dateFilter } : {}),
-      ...(query.search
-        ? {
-            user: {
-              OR: [
-                { firstName: { contains: query.search, mode: 'insensitive' } },
-                { lastName: { contains: query.search, mode: 'insensitive' } },
-                { email: { contains: query.search, mode: 'insensitive' } },
-                { employeeCode: { contains: query.search, mode: 'insensitive' } },
-              ],
-            },
-          }
-        : {}),
+      ...(Object.keys(userWhere).length > 0 ? { user: userWhere } : {}),
     };
 
     const [items, total] = await Promise.all([
@@ -100,7 +227,7 @@ export class AttendanceService {
         orderBy: [{ attendanceDate: query.sortOrder }, { punchInAt: 'desc' }],
         include: {
           organization: {
-            select: { id: true, name: true, slug: true },
+            select: { id: true, name: true, slug: true, timezone: true },
           },
           user: {
             select: {
@@ -109,6 +236,7 @@ export class AttendanceService {
               lastName: true,
               email: true,
               employeeCode: true,
+              role: { select: { systemRole: true } },
               teamMemberships: {
                 select: {
                   team: {
@@ -119,6 +247,10 @@ export class AttendanceService {
                     },
                   },
                 },
+              },
+              ledTeams: {
+                where: { deletedAt: null },
+                select: { id: true, name: true },
               },
             },
           },
@@ -139,15 +271,15 @@ export class AttendanceService {
   }
 
   async findOne(actor: AuthenticatedUser, id: string) {
-    const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
-    const organizationId = isSuperAdmin
-      ? undefined
-      : this.scopeService.requireOrganizationId(actor);
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization attendance records');
+    }
+    const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const record = await this.prisma.attendance.findFirst({
       where: {
         id,
-        ...(organizationId ? { organizationId } : {}),
+        organizationId,
       },
       include: {
         organization: {
@@ -161,6 +293,7 @@ export class AttendanceService {
             email: true,
             employeeCode: true,
             jobTitle: true,
+            role: { select: { systemRole: true } },
             teamMemberships: {
               select: {
                 team: {
@@ -172,6 +305,10 @@ export class AttendanceService {
                   },
                 },
               },
+            },
+            ledTeams: {
+              where: { deletedAt: null },
+              select: { id: true, name: true, region: true },
             },
           },
         },
@@ -186,7 +323,7 @@ export class AttendanceService {
       throw new ForbiddenException('You can only access your own attendance records');
     }
 
-    if (actor.role === SystemRole.TEAM_LEADER) {
+    if (actor.role === SystemRole.TEAM_LEADER && record.userId !== actor.id) {
       const scope = await this.scopeService.getTeamLeaderScope(actor);
       if (!scope.employeeIds.includes(record.userId)) {
         throw new ForbiddenException(
@@ -199,81 +336,96 @@ export class AttendanceService {
   }
 
   async punchIn(actor: AuthenticatedUser, dto: AttendancePunchDto) {
+    this.assertPlatformAllowedForSelfAttendance(actor);
     const organizationId = this.scopeService.requireOrganizationId(actor);
-    const punchInAt = dto.recordedAt ? new Date(dto.recordedAt) : new Date();
-    if (Number.isNaN(punchInAt.getTime())) {
-      throw new BadRequestException('Invalid punch-in timestamp');
-    }
+    this.assertValidCoordinatesAndAccuracy(actor, dto);
 
-    const attendanceDate = this.toDateOnly(punchInAt);
+    const { org } = await this.verifyActorAndOrganizationActive(actor.id, organizationId);
+    const tz = sanitizeTimezone(org.timezone);
 
-    const existing = await this.prisma.attendance.findFirst({
-      where: {
-        organizationId,
-        userId: actor.id,
-        attendanceDate,
-      },
-    });
+    // Server clock is strictly authoritative; client timestamps are never used as attendance timestamps
+    const punchInAt = new Date();
+    const dateKey = formatDateKeyInTimezone(punchInAt, tz);
+    const attendanceDate = new Date(`${dateKey}T00:00:00.000Z`);
 
-    if (existing?.punchInAt) {
-      throw new ConflictException('Attendance punch-in has already been recorded for today');
-    }
+    const localHour = this.getHourInTimezone(punchInAt, tz);
+    const startHour = org.workdayStartHour ?? 9;
+    const status = localHour > startHour ? AttendanceStatus.LATE : AttendanceStatus.PRESENT;
 
-    const org = await this.prisma.organization.findFirst({
-      where: { id: organizationId, deletedAt: null },
-      select: { workdayStartHour: true },
-    });
+    let record;
+    try {
+      record = await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.attendance.findFirst({
+          where: {
+            organizationId,
+            userId: actor.id,
+            attendanceDate,
+          },
+        });
 
-    const startHour = org?.workdayStartHour ?? 9;
-    const status =
-      punchInAt.getUTCHours() > startHour
-        ? AttendanceStatus.LATE
-        : AttendanceStatus.PRESENT;
+        if (existing?.punchInAt) {
+          throw new ConflictException('Attendance punch-in has already been recorded for today');
+        }
 
-    const record = await this.prisma.$transaction(async (tx) => {
-      const saved = existing
-        ? await tx.attendance.update({
-            where: { id: existing.id },
-            data: {
-              status,
-              punchInAt,
-              punchInLat: dto.latitude,
-              punchInLng: dto.longitude,
-              notes: dto.notes?.trim() ?? existing.notes,
+        const saved = existing
+          ? await tx.attendance.update({
+              where: { id: existing.id },
+              data: {
+                status,
+                punchInAt,
+                punchInLat: dto.latitude,
+                punchInLng: dto.longitude,
+                punchInAccuracyM: dto.accuracy ?? null,
+                notes: dto.notes?.trim() ?? existing.notes,
+              },
+            })
+          : await tx.attendance.create({
+              data: {
+                organizationId,
+                userId: actor.id,
+                attendanceDate,
+                status,
+                punchInAt,
+                punchInLat: dto.latitude,
+                punchInLng: dto.longitude,
+                punchInAccuracyM: dto.accuracy ?? null,
+                notes: dto.notes?.trim() ?? null,
+              },
+            });
+
+        await tx.$executeRaw`
+          UPDATE attendance
+          SET punch_in_location = ST_SetSRID(ST_MakePoint(${dto.longitude}, ${dto.latitude}), 4326)::geography
+          WHERE id = ${saved.id}::uuid AND organization_id = ${organizationId}::uuid
+        `;
+
+        await tx.activityEvent.create({
+          data: {
+            organizationId,
+            actorId: actor.id,
+            eventType: 'attendance.punched_in',
+            entityType: 'Attendance',
+            entityId: saved.id,
+            summary: `${actor.firstName} ${actor.lastName} punched in (${status})`,
+            metadata: {
+              platform: actor.platform,
+              actorRole: actor.role,
+              accuracyMeters: dto.accuracy ?? null,
             },
-          })
-        : await tx.attendance.create({
-            data: {
-              organizationId,
-              userId: actor.id,
-              attendanceDate,
-              status,
-              punchInAt,
-              punchInLat: dto.latitude,
-              punchInLng: dto.longitude,
-              notes: dto.notes?.trim() ?? null,
-            },
-          });
+          },
+        });
 
-      await tx.$executeRaw`
-        UPDATE attendance
-        SET punch_in_location = ST_SetSRID(ST_MakePoint(${dto.longitude}, ${dto.latitude}), 4326)::geography
-        WHERE id = ${saved.id}::uuid AND organization_id = ${organizationId}::uuid
-      `;
-
-      await tx.activityEvent.create({
-        data: {
-          organizationId,
-          actorId: actor.id,
-          eventType: 'attendance.punched_in',
-          entityType: 'Attendance',
-          entityId: saved.id,
-          summary: `${actor.firstName} ${actor.lastName} punched in (${status})`,
-        },
+        return saved;
       });
-
-      return saved;
-    });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new ConflictException('Attendance punch-in has already been recorded for today');
+      }
+      throw err;
+    }
 
     await this.auditService.record({
       organizationId,
@@ -282,10 +434,16 @@ export class AttendanceService {
       resourceType: 'Attendance',
       resourceId: record.id,
       afterState: {
+        actorRole: actor.role,
+        platform: actor.platform,
         status,
+        attendanceDate: dateKey,
+        timezone: tz,
         punchInAt: punchInAt.toISOString(),
         latitude: dto.latitude,
         longitude: dto.longitude,
+        accuracyMeters: dto.accuracy ?? null,
+        clientLocationTimestamp: dto.locationTimestamp ?? null,
       },
     });
 
@@ -293,42 +451,46 @@ export class AttendanceService {
   }
 
   async punchOut(actor: AuthenticatedUser, dto: AttendancePunchDto) {
+    this.assertPlatformAllowedForSelfAttendance(actor);
     const organizationId = this.scopeService.requireOrganizationId(actor);
-    const punchOutAt = dto.recordedAt ? new Date(dto.recordedAt) : new Date();
-    if (Number.isNaN(punchOutAt.getTime())) {
-      throw new BadRequestException('Invalid punch-out timestamp');
-    }
+    this.assertValidCoordinatesAndAccuracy(actor, dto);
 
-    const attendanceDate = this.toDateOnly(punchOutAt);
+    const { org } = await this.verifyActorAndOrganizationActive(actor.id, organizationId);
+    const tz = sanitizeTimezone(org.timezone);
 
-    const existing = await this.prisma.attendance.findFirst({
-      where: {
-        organizationId,
-        userId: actor.id,
-        attendanceDate,
-      },
-    });
-
-    if (!existing || !existing.punchInAt) {
-      throw new BadRequestException('Cannot punch out before punching in for today');
-    }
-
-    if (existing.punchOutAt) {
-      throw new ConflictException('Attendance punch-out has already been recorded for today');
-    }
-
-    if (punchOutAt.getTime() < existing.punchInAt.getTime()) {
-      throw new BadRequestException('Punch-out time cannot be earlier than punch-in time');
-    }
-
-    const totalMinutes = Math.max(
-      0,
-      Math.round((punchOutAt.getTime() - existing.punchInAt.getTime()) / 60000),
-    );
-    const nextStatus =
-      totalMinutes < 240 ? AttendanceStatus.HALF_DAY : existing.status;
+    // Server clock is strictly authoritative; client timestamps are never used as attendance timestamps
+    const punchOutAt = new Date();
+    const dateKey = formatDateKeyInTimezone(punchOutAt, tz);
+    const attendanceDate = new Date(`${dateKey}T00:00:00.000Z`);
 
     const record = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.attendance.findFirst({
+        where: {
+          organizationId,
+          userId: actor.id,
+          attendanceDate,
+        },
+      });
+
+      if (!existing || !existing.punchInAt) {
+        throw new BadRequestException('Cannot punch out before punching in for today');
+      }
+
+      if (existing.punchOutAt) {
+        throw new ConflictException('Attendance punch-out has already been recorded for today');
+      }
+
+      if (punchOutAt.getTime() < existing.punchInAt.getTime()) {
+        throw new BadRequestException('Punch-out time cannot be earlier than punch-in time');
+      }
+
+      const totalMinutes = Math.max(
+        0,
+        Math.round((punchOutAt.getTime() - existing.punchInAt.getTime()) / 60000),
+      );
+      const nextStatus =
+        totalMinutes < 240 ? AttendanceStatus.HALF_DAY : existing.status;
+
       const updated = await tx.attendance.update({
         where: { id: existing.id },
         data: {
@@ -336,6 +498,7 @@ export class AttendanceService {
           punchOutAt,
           punchOutLat: dto.latitude,
           punchOutLng: dto.longitude,
+          punchOutAccuracyM: dto.accuracy ?? null,
           totalMinutes,
           notes: dto.notes?.trim() ?? existing.notes,
         },
@@ -355,6 +518,11 @@ export class AttendanceService {
           entityType: 'Attendance',
           entityId: updated.id,
           summary: `${actor.firstName} ${actor.lastName} punched out (${totalMinutes} mins)`,
+          metadata: {
+            platform: actor.platform,
+            actorRole: actor.role,
+            accuracyMeters: dto.accuracy ?? null,
+          },
         },
       });
 
@@ -368,13 +536,98 @@ export class AttendanceService {
       resourceType: 'Attendance',
       resourceId: record.id,
       afterState: {
-        status: nextStatus,
-        totalMinutes,
+        actorRole: actor.role,
+        platform: actor.platform,
+        status: record.status,
+        attendanceDate: dateKey,
+        timezone: tz,
+        totalMinutes: record.totalMinutes,
         punchOutAt: punchOutAt.toISOString(),
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        accuracyMeters: dto.accuracy ?? null,
+        clientLocationTimestamp: dto.locationTimestamp ?? null,
       },
     });
 
     return record;
+  }
+
+  private assertPlatformAllowedForSelfAttendance(actor: AuthenticatedUser): void {
+    if (actor.role === SystemRole.SUPER_ADMIN || actor.role === SystemRole.ORGANIZATION_ADMIN) {
+      throw new ForbiddenException(
+        'Personal attendance punch-in and punch-out are permitted only for Team Leaders (web) and Field Agents (mobile)',
+      );
+    }
+    if (actor.role === SystemRole.TEAM_LEADER && actor.platform !== 'web') {
+      throw new ForbiddenException('Team Leaders must record self attendance via the web platform');
+    }
+    if (actor.role === SystemRole.FIELD_AGENT && actor.platform !== 'mobile') {
+      throw new ForbiddenException('Field Agents must record self attendance via the mobile application');
+    }
+  }
+
+  private assertValidCoordinatesAndAccuracy(actor: AuthenticatedUser, dto: AttendancePunchDto): void {
+    if (
+      !Number.isFinite(dto.latitude) ||
+      !Number.isFinite(dto.longitude) ||
+      dto.latitude < -90 ||
+      dto.latitude > 90 ||
+      dto.longitude < -180 ||
+      dto.longitude > 180
+    ) {
+      throw new BadRequestException('Valid latitude and longitude coordinates are required');
+    }
+
+    if (actor.role === SystemRole.TEAM_LEADER) {
+      if (
+        dto.accuracy === undefined ||
+        dto.accuracy === null ||
+        !Number.isFinite(dto.accuracy) ||
+        dto.accuracy < 0
+      ) {
+        throw new BadRequestException(
+          'Valid browser location accuracy in meters is required for Team Leader attendance',
+        );
+      }
+    } else if (
+      dto.accuracy !== undefined &&
+      dto.accuracy !== null &&
+      (!Number.isFinite(dto.accuracy) || dto.accuracy < 0)
+    ) {
+      throw new BadRequestException('Location accuracy must be a non-negative finite number');
+    }
+  }
+
+  private async verifyActorAndOrganizationActive(userId: string, organizationId: string) {
+    const [account, org] = await Promise.all([
+      this.prisma.user.findFirst({
+        where: { id: userId, organizationId, deletedAt: null },
+        select: { id: true, status: true },
+      }),
+      this.prisma.organization.findFirst({
+        where: { id: organizationId, deletedAt: null },
+        select: { id: true, timezone: true, workdayStartHour: true, isActive: true },
+      }),
+    ]);
+
+    if (!account || account.status !== 'ACTIVE') {
+      throw new ForbiddenException('Active user account is required to record attendance');
+    }
+    if (!org || !org.isActive) {
+      throw new ForbiddenException('Active organization is required to record attendance');
+    }
+
+    return { account, org };
+  }
+
+  private getHourInTimezone(date: Date, timeZone: string): number {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
+    return Number(parts.find((p) => p.type === 'hour')?.value ?? date.getUTCHours());
   }
 
   private toDateOnly(date: Date): Date {

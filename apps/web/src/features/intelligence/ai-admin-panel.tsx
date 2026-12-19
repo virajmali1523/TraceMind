@@ -11,7 +11,7 @@ import { SettingsSkeleton } from '@/components/ui/skeleton-presets';
 import { ErrorState } from '@/components/ui/states';
 import { useAuth } from '@/providers/auth-provider';
 import { intelligenceService } from '@/services/intelligence.service';
-import { analyticsService } from '@/services/analytics.service';
+import { operationsService } from '@/services/operations.service';
 
 export function AIAdminPanel() {
   const { user } = useAuth();
@@ -23,17 +23,8 @@ export function AIAdminPanel() {
   const [selectedOrgId, setSelectedOrgId] = React.useState('');
 
   const orgsQuery = useQuery({
-    queryKey: ['analytics-filters-admin'],
-    queryFn: () =>
-      analyticsService.getFilterOptions({
-        preset: 'last_30_days',
-        startDate: '',
-        endDate: '',
-        organizationId: '',
-        teamId: '',
-        employeeId: '',
-        customerId: '',
-      }),
+    queryKey: ['platform', 'organizations', 'ai-admin'],
+    queryFn: () => operationsService.getPlatformOrganizations(),
     enabled: Boolean(user && isSuperAdmin),
   });
 
@@ -65,7 +56,7 @@ export function AIAdminPanel() {
   }
 
   const data = adminQuery.data;
-  const orgs = orgsQuery.data?.organizations ?? [];
+  const orgs = orgsQuery.data?.items ?? [];
   const stateVariant: 'success' | 'secondary' | 'warning' =
     data.serviceAvailability.serviceState === 'ready'
       ? 'success'

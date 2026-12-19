@@ -1,4 +1,4 @@
-import { Controller, Get, Injectable, Module, Query } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Injectable, Module, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedUser, PERMISSIONS, SystemRole } from '@tracemind/shared-types';
 import { AuthorizationScopeService } from '@/common/auth/authorization-scope.service';
@@ -17,12 +17,12 @@ export class ActivityService {
   ) {}
 
   async findRecent(actor: AuthenticatedUser, query: PaginationQueryDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization operational activity timelines');
+    }
     const skip = (query.page - 1) * query.limit;
 
-    const organizationId =
-      actor.role === SystemRole.SUPER_ADMIN
-        ? undefined
-        : this.scopeService.requireOrganizationId(actor);
+    const organizationId = this.scopeService.requireOrganizationId(actor);
 
     let scopedActorIds: string[] | undefined;
     if (actor.role === SystemRole.TEAM_LEADER) {
@@ -63,7 +63,7 @@ export class ActivityService {
 @ApiTags('Activity Timeline')
 @ApiBearerAuth()
 @AllowPlatforms('web')
-@Roles(SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+@Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
 @Controller({ path: 'activity', version: '1' })
 export class ActivityController {
   constructor(private readonly activityService: ActivityService) {}

@@ -1,7 +1,16 @@
 import { PERMISSIONS, PermissionCode, SystemRole } from '@tracemind/shared-types';
 
 export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionCode[]> = {
-  [SystemRole.SUPER_ADMIN]: Object.values(PERMISSIONS),
+  [SystemRole.SUPER_ADMIN]: [
+    PERMISSIONS.PLATFORM_ORGANIZATIONS_READ,
+    PERMISSIONS.PLATFORM_ORGANIZATIONS_WRITE,
+    PERMISSIONS.PLATFORM_USERS_READ,
+    PERMISSIONS.PLATFORM_ANALYTICS_READ,
+    PERMISSIONS.PLATFORM_SETTINGS_READ,
+    PERMISSIONS.PLATFORM_SETTINGS_WRITE,
+    PERMISSIONS.PLATFORM_AUDIT_READ,
+    PERMISSIONS.PLATFORM_AI_ADMIN_READ,
+  ],
   [SystemRole.ORGANIZATION_ADMIN]: [
     PERMISSIONS.ORGANIZATIONS_READ,
     PERMISSIONS.ORGANIZATIONS_UPDATE,
@@ -14,6 +23,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionCode[]> = {
     PERMISSIONS.ASSIGNMENTS_READ,
     PERMISSIONS.ASSIGNMENTS_WRITE,
     PERMISSIONS.ATTENDANCE_READ,
+    PERMISSIONS.ATTENDANCE_WRITE,
     PERMISSIONS.GPS_READ,
     PERMISSIONS.VISITS_READ,
     PERMISSIONS.VISITS_VERIFY,
@@ -31,6 +41,7 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionCode[]> = {
     PERMISSIONS.ASSIGNMENTS_READ,
     PERMISSIONS.ASSIGNMENTS_WRITE,
     PERMISSIONS.ATTENDANCE_READ,
+    PERMISSIONS.ATTENDANCE_WRITE,
     PERMISSIONS.GPS_READ,
     PERMISSIONS.VISITS_READ,
     PERMISSIONS.VISITS_VERIFY,
@@ -50,8 +61,8 @@ export const SYSTEM_ROLE_PERMISSIONS: Record<SystemRole, PermissionCode[]> = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<SystemRole, string> = {
-  [SystemRole.SUPER_ADMIN]: 'Platform-wide administrator across all client organizations',
+  [SystemRole.SUPER_ADMIN]: 'Platform owner managing tenant governance, billing readiness, and AI infrastructure (no tenant operational data access)',
   [SystemRole.ORGANIZATION_ADMIN]: 'Full administrative control within their own organization',
-  [SystemRole.TEAM_LEADER]: 'Manages assigned field team, attendance, visits, and team analytics',
+  [SystemRole.TEAM_LEADER]: 'Manages assigned field team, self attendance, visits, and team analytics',
   [SystemRole.FIELD_AGENT]: 'Mobile field employee executing attendance, GPS tracking, and visits',
 };

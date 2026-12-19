@@ -325,7 +325,7 @@ export class BriefingSnapshotService {
             platform: {
               summary: platform.summary,
               organizationGrowth: platform.organizationGrowth.slice(-6),
-              organizationComparisons: platform.organizationComparisons.slice(0, 12),
+              organizationSummaries: platform.organizationSummaries.slice(0, 12),
             },
           }
         : {

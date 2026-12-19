@@ -28,6 +28,7 @@ export class CustomersController {
 
   @Get()
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.CUSTOMERS_READ)
   @ApiOperation({ summary: 'List customers in the authenticated organization' })
   findAll(@CurrentUser() actor: AuthenticatedUser, @Query() query: PaginationQueryDto) {
@@ -36,6 +37,7 @@ export class CustomersController {
 
   @Get(':id')
   @AllowPlatforms('web', 'mobile')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER, SystemRole.FIELD_AGENT)
   @RequirePermissions(PERMISSIONS.CUSTOMERS_READ)
   @ApiOperation({ summary: 'Get customer details, coordinates, and recent visits/assignments' })
   findOne(

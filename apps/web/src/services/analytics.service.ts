@@ -314,23 +314,27 @@ export interface PlatformAnalyticsResponse {
     totalOrganizations: number;
     activeOrganizations: number;
     suspendedOrganizations: number;
+    totalUsers: number;
     totalOrgAdmins: number;
     totalTeamLeaders: number;
     totalEmployees: number;
+    totalTeams: number;
   };
   organizationGrowth: Array<{ month: string; added: number; cumulative: number }>;
-  organizationComparisons: Array<{
+  userGrowth: Array<{ month: string; added: number; cumulative: number }>;
+  roleDistribution: Array<{ role: string; count: number }>;
+  organizationSummaries: Array<{
     id: string;
     name: string;
     slug: string;
     industry: string;
+    timezone: string;
     isActive: boolean;
+    createdAt: string;
+    orgAdminsCount: number;
     teamLeadersCount: number;
     employeesCount: number;
-    attendanceRate: number;
-    completedVisits: number;
-    visitVerificationRate: number;
-    assignmentCompletionRate: number;
+    teamsCount: number;
   }>;
 }
 
@@ -399,8 +403,8 @@ export const analyticsService = {
       `/analytics/platform?${toQueryString(filters)}`,
     );
   },
-  getRecentActivity() {
-    return apiRequest<PaginatedResult<ActivityEventRecord>>('/activity?limit=15');
+  getRecentActivity(limit = 15) {
+    return apiRequest<PaginatedResult<ActivityEventRecord>>(`/activity?limit=${limit}`);
   },
   async downloadCsvExport(section: string, filters: AnalyticsFilterState) {
     const token = getAccessToken();

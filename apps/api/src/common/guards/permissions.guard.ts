@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { AuthenticatedUser, PermissionCode, SystemRole } from '@tracemind/shared-types';
-import { PERMISSIONS_KEY } from '../decorators/permissions.decorator';
+import { AuthenticatedUser, PermissionCode } from '@tracemind/shared-types';
+import { PERMISSIONS_ANY_KEY, PERMISSIONS_KEY } from '../decorators/permissions.decorator';
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
@@ -12,8 +12,15 @@ export class PermissionsGuard implements CanActivate {
       PERMISSIONS_KEY,
       [context.getHandler(), context.getClass()],
     );
+    const anyPermissions = this.reflector.getAllAndOverride<PermissionCode[]>(
+      PERMISSIONS_ANY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
-    if (!requiredPermissions || requiredPermissions.length === 0) {
+    const hasRequiredMeta = Boolean(requiredPermissions && requiredPermissions.length > 0);
+    const hasAnyMeta = Boolean(anyPermissions && anyPermissions.length > 0);
+
+    if (!hasRequiredMeta && !hasAnyMeta) {
       return true;
     }
 
@@ -24,13 +31,14 @@ export class PermissionsGuard implements CanActivate {
       throw new ForbiddenException('Missing authenticated user context');
     }
 
-    if (user.role === SystemRole.SUPER_ADMIN) {
-      return true;
+    const userPermissions = user.permissions ?? [];
+
+    if (hasRequiredMeta && !requiredPermissions!.every((perm) => userPermissions.includes(perm))) {
+      throw new ForbiddenException('Missing required permissions for this operation');
     }
 
-    const hasAll = requiredPermissions.every((perm) => user.permissions.includes(perm));
-    if (!hasAll) {
-      throw new ForbiddenException('Missing required permissions for this operation');
+    if (hasAnyMeta && !anyPermissions!.some((perm) => userPermissions.includes(perm))) {
+      throw new ForbiddenException('Missing required governance or domain permissions for this operation');
     }
 
     return true;
