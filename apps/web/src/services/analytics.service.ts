@@ -78,6 +78,14 @@ export interface ExecutiveOverviewResponse {
     timezoneScope: 'ORGANIZATION' | 'PLATFORM_UTC';
     dayCount: number;
   };
+  attendanceScope?: 'FIELD_AGENT';
+  denominators?: {
+    attendanceRecorded: number;
+    visitTotal: number;
+    visitEligibleForVerification: number;
+    assignmentTotal: number;
+    assignmentEligible: number;
+  };
   kpis: {
     totalEmployees: KpiComparison;
     activeEmployees: KpiComparison;
@@ -115,6 +123,7 @@ export interface ExecutiveOverviewResponse {
 
 export interface AttendanceAnalyticsResponse {
   period: { startDate: string; endDate: string; timezone: string; dayCount: number };
+  attendanceScope?: 'FIELD_AGENT';
   semanticsNote: string;
   metrics: {
     totalRecorded: number;
@@ -175,10 +184,17 @@ export interface VisitAnalyticsResponse {
     rejectedVisits: number;
     pendingVerification: number;
     withinGeofenceCount: number;
+    geofenceOutsideCount?: number;
+    geofenceEvaluatedCount?: number;
+    geofenceNotEvaluatedCount?: number;
+    geofenceNoCustomerCoordsCount?: number;
+    geofenceNoCheckInCoordsCount?: number;
     geofenceComplianceRate: number;
     avgCompletedDurationMinutes: number;
     visitCompletionRate: number;
     visitVerificationRate: number;
+    activeOutcomeDenominator?: number;
+    verificationEligibleDenominator?: number;
   };
   dailyTrend: Array<{
     date: string;
@@ -315,6 +331,7 @@ export interface PlatformAnalyticsResponse {
     activeOrganizations: number;
     suspendedOrganizations: number;
     totalUsers: number;
+    totalSuperAdmins?: number;
     totalOrgAdmins: number;
     totalTeamLeaders: number;
     totalEmployees: number;
@@ -414,7 +431,14 @@ export const analyticsService = {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) {
-      throw new Error('Failed to export CSV report');
+      let msg = 'Failed to export CSV report';
+      try {
+        const errBody = (await res.json()) as { error?: { message?: string }; message?: string };
+        msg = errBody?.error?.message ?? errBody?.message ?? msg;
+      } catch {
+        // Fallback default
+      }
+      throw new Error(msg);
     }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);

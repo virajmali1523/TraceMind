@@ -105,6 +105,8 @@ export function sanitizeToolOutput(params: {
       const cappedComp = capArray(comparisons, isSummary ? 8 : 15);
       projected = {
         period: raw.period,
+        attendanceScope: raw.attendanceScope ?? 'FIELD_AGENT',
+        denominators: raw.denominators,
         kpis: raw.kpis,
         verificationDistribution: raw.verificationDistribution,
         comparisons: cappedComp.items,
@@ -145,6 +147,7 @@ export function sanitizeToolOutput(params: {
         : capArray((Array.isArray(raw.dailyTrend) ? raw.dailyTrend : []).slice(-14), 14);
       projected = {
         period: raw.period,
+        attendanceScope: raw.attendanceScope ?? 'FIELD_AGENT',
         semanticsNote: raw.semanticsNote,
         metrics: raw.metrics,
         statusDistribution: raw.statusDistribution,
@@ -456,38 +459,64 @@ export function buildStructuredBlocksFromToolResult(
 
   if (tool === 'get_attendance_analytics' && typeof sanitizedData.metrics === 'object' && sanitizedData.metrics) {
     const m = sanitizedData.metrics as Record<string, unknown>;
+    const recorded = Number(m.totalRecorded ?? 0);
+    const presentPlusLate = Number(m.presentRecords ?? 0) + Number(m.lateRecords ?? 0);
     blocks.push({
       type: 'kpi_summary',
-      title: 'Attendance Metrics',
+      title: 'Field Agent Attendance Metrics',
       items: [
-        { label: 'Attendance Rate', value: `${m.attendanceRate ?? 0}%` },
-        { label: 'Punctuality Rate', value: `${m.punctualityRate ?? 0}%` },
+        {
+          label: 'Attendance Rate',
+          value: recorded > 0 ? `${m.attendanceRate ?? 0}%` : '—',
+          sublabel: recorded > 0 ? `${recorded} recorded (Field Agents)` : '0 recorded',
+        },
+        {
+          label: 'Punctuality Rate',
+          value: presentPlusLate > 0 ? `${m.punctualityRate ?? 0}%` : '—',
+          sublabel: presentPlusLate > 0 ? `${presentPlusLate} Present + Late` : 'No timing records',
+        },
         { label: 'Present / Late', value: `${m.presentRecords ?? 0} / ${m.lateRecords ?? 0}` },
         { label: 'Incomplete Records', value: Number(m.incompleteRecords ?? 0) },
       ],
     });
   } else if (tool === 'get_visit_analytics' && typeof sanitizedData.metrics === 'object' && sanitizedData.metrics) {
     const m = sanitizedData.metrics as Record<string, unknown>;
+    const totalVisits = Number(m.totalVisits ?? 0);
+    const activeDenom =
+      m.activeOutcomeDenominator !== undefined
+        ? Number(m.activeOutcomeDenominator ?? 0)
+        : Math.max(0, totalVisits - Number(m.cancelledVisits ?? 0));
+    const verifDenom =
+      m.verificationEligibleDenominator !== undefined
+        ? Number(m.verificationEligibleDenominator ?? 0)
+        : Number(m.checkedInVisits ?? 0) + Number(m.completedVisits ?? 0);
+    const geoEvalCount = Number(m.geofenceEvaluatedCount ?? 0);
     blocks.push({
       type: 'kpi_summary',
       title: 'Visit Metrics',
       items: [
-        { label: 'Total Visits', value: Number(m.totalVisits ?? 0) },
-        { label: 'Completion Rate', value: `${m.visitCompletionRate ?? 0}%` },
-        { label: 'Verification Rate', value: `${m.visitVerificationRate ?? 0}%` },
-        { label: 'Geofence Compliance', value: `${m.geofenceComplianceRate ?? 0}%` },
+        { label: 'Total Visits', value: totalVisits },
+        { label: 'Completion Rate', value: activeDenom > 0 ? `${m.visitCompletionRate ?? 0}%` : '—' },
+        { label: 'Verification Rate', value: verifDenom > 0 ? `${m.visitVerificationRate ?? 0}%` : '—' },
+        {
+          label: 'Geofence Compliance',
+          value: geoEvalCount > 0 ? `${m.geofenceComplianceRate ?? 0}%` : 'Not evaluated',
+          sublabel: geoEvalCount > 0 ? `${geoEvalCount} evaluated` : 'Missing coordinates',
+        },
       ],
     });
   } else if (tool === 'get_assignment_analytics' && typeof sanitizedData.metrics === 'object' && sanitizedData.metrics) {
     const m = sanitizedData.metrics as Record<string, unknown>;
+    const totalAsn = Number(m.totalAssignments ?? 0);
+    const nonCancelled = Math.max(0, totalAsn - Number(m.cancelledCount ?? 0));
     blocks.push({
       type: 'kpi_summary',
       title: 'Assignment Metrics',
       items: [
-        { label: 'Total Assignments', value: Number(m.totalAssignments ?? 0) },
+        { label: 'Total Assignments', value: totalAsn },
         { label: 'Completed', value: Number(m.completedCount ?? 0) },
         { label: 'Overdue', value: Number(m.overdueCount ?? 0) },
-        { label: 'Completion Rate', value: `${m.completionRate ?? 0}%` },
+        { label: 'Completion Rate', value: nonCancelled > 0 ? `${m.completionRate ?? 0}%` : '—' },
       ],
     });
   } else if (tool === 'get_platform_analytics' && typeof sanitizedData.summary === 'object' && sanitizedData.summary) {
@@ -520,15 +549,24 @@ export function buildStructuredBlocksFromToolResult(
       });
     }
   } else if (tool === 'get_operational_overview' && typeof sanitizedData.kpis === 'object' && sanitizedData.kpis) {
-    const kpis = sanitizedData.kpis as Record<string, { current?: number }>;
+    const kpis = sanitizedData.kpis as Record<string, { current?: number | null }>;
+    const denoms = (sanitizedData.denominators ?? {}) as Record<string, number | undefined>;
+    const attUnavailable = denoms.attendanceRecorded === 0 || kpis.attendanceRate?.current === null;
     blocks.push({
       type: 'kpi_summary',
       title: 'Executive Overview KPIs',
       items: [
-        { label: 'Total Employees', value: Number(kpis.totalEmployees?.current ?? 0) },
-        { label: 'Attendance Rate', value: `${kpis.attendanceRate?.current ?? 0}%` },
+        { label: 'Total Field Agents', value: Number(kpis.totalEmployees?.current ?? 0) },
+        {
+          label: 'Attendance Rate',
+          value: attUnavailable ? '—' : `${kpis.attendanceRate?.current ?? 0}%`,
+          sublabel:
+            denoms.attendanceRecorded !== undefined
+              ? `${denoms.attendanceRecorded} Field Agent records`
+              : 'Field Agents only',
+        },
         { label: 'Completed Visits', value: Number(kpis.completedVisits?.current ?? 0) },
-        { label: 'Pending Assignments', value: Number(kpis.pendingAssignments?.current ?? 0) },
+        { label: 'Open Assignments', value: Number(kpis.pendingAssignments?.current ?? 0) },
       ],
     });
   }

@@ -11,6 +11,7 @@ export function Modal({
   description,
   children,
   variant = 'dialog',
+  panelClassName,
 }: {
   open: boolean;
   onClose: () => void;
@@ -18,9 +19,14 @@ export function Modal({
   description?: string;
   children: React.ReactNode;
   variant?: 'dialog' | 'drawer';
+  panelClassName?: string;
 }) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const previousFocusRef = React.useRef<HTMLElement | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  React.useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -46,7 +52,7 @@ export function Modal({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key === 'Tab') {
@@ -74,7 +80,7 @@ export function Modal({
       window.removeEventListener('keydown', onKeyDown);
       previousFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -97,6 +103,7 @@ export function Modal({
           variant === 'drawer'
             ? 'h-full w-full max-w-md overflow-y-auto p-6 sm:max-w-lg'
             : 'max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl p-6',
+          panelClassName,
         )}
         onClick={(e) => e.stopPropagation()}
       >

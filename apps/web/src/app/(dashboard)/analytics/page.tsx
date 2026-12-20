@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
   BarChart3,
@@ -9,16 +10,24 @@ import {
   CalendarClock,
   ClipboardCheck,
   Globe,
+  RefreshCw,
   Users,
 } from 'lucide-react';
 import { SystemRole } from '@tracemind/shared-types';
-import { AnalyticsSectionSkeleton } from '@/components/ui/skeleton-presets';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Select, type SelectOption } from '@/components/ui/select';
+import {
+  AnalyticsSectionSkeleton,
+  PlatformAnalyticsSkeleton,
+} from '@/components/ui/skeleton-presets';
 import { ErrorState } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
 import {
   AnalyticsFiltersBar,
   DEFAULT_ANALYTICS_FILTERS,
 } from '@/features/analytics/analytics-filters';
+import { validateAnalyticsFilterRange } from '@/features/analytics/analytics-helpers';
 import { AssignmentsAnalyticsTab } from '@/features/analytics/assignments-tab';
 import { AttendanceAnalyticsTab } from '@/features/analytics/attendance-tab';
 import { CustomersAnalyticsTab } from '@/features/analytics/customers-tab';
@@ -34,16 +43,36 @@ import {
   type AnalyticsFilterState,
   type AnalyticsTabKey,
 } from '@/services/analytics.service';
+import { intelligenceService } from '@/services/intelligence.service';
 import { operationsService } from '@/services/operations.service';
+import AnalyticsLoading from './loading';
 
-export default function AnalyticsPage() {
-  const { user } = useAuth();
+const VALID_OPS_TABS: readonly AnalyticsTabKey[] = [
+  'overview',
+  'attendance',
+  'visits',
+  'assignments',
+  'workforce',
+  'customers',
+];
+
+function AnalyticsWorkspace() {
+  const { user, isLoading: authLoading } = useAuth();
   const { notify } = useToast();
-  const isSuperAdmin = user?.role === SystemRole.SUPER_ADMIN;
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
-  const [selectedTab, setSelectedTab] = React.useState<AnalyticsTabKey>('overview');
+  const isSuperAdmin = user?.role === SystemRole.SUPER_ADMIN;
+  const isTeamLeader = user?.role === SystemRole.TEAM_LEADER;
+
+  const urlTab = searchParams.get('tab') as AnalyticsTabKey | null;
+  const initialTab: AnalyticsTabKey =
+    urlTab && VALID_OPS_TABS.includes(urlTab) && urlTab !== 'platform'
+      ? urlTab
+      : 'overview';
+
+  const [selectedTab, setSelectedTab] = React.useState<AnalyticsTabKey>(initialTab);
   const activeTab: AnalyticsTabKey = isSuperAdmin ? 'platform' : selectedTab;
-  const setActiveTab = setSelectedTab;
   const [filters, setFilters] = React.useState<AnalyticsFilterState>(DEFAULT_ANALYTICS_FILTERS);
   const [isExporting, setIsExporting] = React.useState(false);
 
@@ -84,75 +113,123 @@ export default function AnalyticsPage() {
     [isSuperAdmin],
   );
 
-  const filtersValid =
-    filters.preset !== 'custom' || (Boolean(filters.startDate) && Boolean(filters.endDate));
+  const rangeValidation = React.useMemo(
+    () => validateAnalyticsFilterRange(filters),
+    [filters],
+  );
+  const filtersValid = rangeValidation.valid;
 
   const filterOptionsQuery = useQuery({
-    queryKey: ['analytics', 'filters', user?.role, filters.organizationId, filters.teamId],
+    queryKey: [
+      'analytics',
+      'filters',
+      user?.id,
+      user?.role,
+      user?.organizationId,
+      filters.teamId,
+    ],
     queryFn: () => analyticsService.getFilterOptions(filters),
     enabled: Boolean(user) && !isSuperAdmin,
   });
 
   const platformOrgsQuery = useQuery({
-    queryKey: ['platform', 'organizations', 'analytics-filter'],
-    queryFn: () => operationsService.getPlatformOrganizations(),
+    queryKey: ['platform', 'organizations', 'analytics-filter', user?.id],
+    queryFn: () => operationsService.getPlatformOrganizations({ page: 1, limit: 100 }),
     enabled: Boolean(user) && isSuperAdmin,
   });
 
   const overviewQuery = useQuery({
-    queryKey: ['analytics', 'executive-overview', filters],
+    queryKey: ['analytics', 'executive-overview', user?.id, user?.role, user?.organizationId, filters],
     queryFn: () => analyticsService.getExecutiveOverview(filters),
     enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'overview',
   });
 
   const activityQuery = useQuery({
-    queryKey: ['analytics', 'activity', user?.role, user?.organizationId],
+    queryKey: ['analytics', 'activity', user?.id, user?.role, user?.organizationId],
     queryFn: () => analyticsService.getRecentActivity(),
     enabled: Boolean(user) && !isSuperAdmin && activeTab === 'overview',
   });
 
   const attendanceQuery = useQuery({
-    queryKey: ['analytics', 'attendance', filters],
+    queryKey: ['analytics', 'attendance', user?.id, user?.role, user?.organizationId, filters],
     queryFn: () => analyticsService.getAttendanceAnalytics(filters),
     enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'attendance',
   });
 
   const visitsQuery = useQuery({
-    queryKey: ['analytics', 'visits', filters],
+    queryKey: ['analytics', 'visits', user?.id, user?.role, user?.organizationId, filters],
     queryFn: () => analyticsService.getVisitAnalytics(filters),
     enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'visits',
   });
 
   const assignmentsQuery = useQuery({
-    queryKey: ['analytics', 'assignments', filters],
+    queryKey: ['analytics', 'assignments', user?.id, user?.role, user?.organizationId, filters],
     queryFn: () => analyticsService.getAssignmentAnalytics(filters),
     enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'assignments',
   });
 
   const workforceQuery = useQuery({
-    queryKey: ['analytics', 'workforce', filters],
+    queryKey: ['analytics', 'workforce', user?.id, user?.role, user?.organizationId, filters],
     queryFn: () => analyticsService.getWorkforcePerformance(filters),
     enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'workforce',
   });
 
   const customersQuery = useQuery({
-    queryKey: ['analytics', 'customers', filters],
+    queryKey: ['analytics', 'customers', user?.id, user?.role, user?.organizationId, filters],
     queryFn: () => analyticsService.getCustomerAnalytics(filters),
     enabled: Boolean(user) && !isSuperAdmin && filtersValid && activeTab === 'customers',
   });
 
   const platformQuery = useQuery({
-    queryKey: ['analytics', 'platform', filters],
+    queryKey: ['analytics', 'platform', user?.id, user?.role, filters.organizationId, filters.preset, filters.startDate, filters.endDate],
     queryFn: () => analyticsService.getPlatformAnalytics(filters),
     enabled: Boolean(user) && isSuperAdmin && filtersValid && activeTab === 'platform',
   });
 
+  const aiAdminQuery = useQuery({
+    queryKey: ['analytics', 'platform-ai-admin', user?.id, filters.organizationId],
+    queryFn: () =>
+      intelligenceService.getAdminOverview({
+        ...(filters.organizationId ? { organizationId: filters.organizationId } : {}),
+        days: 30,
+      }),
+    enabled: Boolean(user) && isSuperAdmin && activeTab === 'platform',
+  });
+
+  const handleRefreshActive = () => {
+    if (activeTab === 'platform') {
+      void platformQuery.refetch();
+      void aiAdminQuery.refetch();
+      return;
+    }
+    if (activeTab === 'overview') {
+      void overviewQuery.refetch();
+      void activityQuery.refetch();
+      return;
+    }
+    if (activeTab === 'attendance') void attendanceQuery.refetch();
+    else if (activeTab === 'visits') void visitsQuery.refetch();
+    else if (activeTab === 'assignments') void assignmentsQuery.refetch();
+    else if (activeTab === 'workforce') void workforceQuery.refetch();
+    else if (activeTab === 'customers') void customersQuery.refetch();
+  };
+
+  const isRefreshingActive =
+    (activeTab === 'platform' && platformQuery.isFetching) ||
+    (activeTab === 'overview' && overviewQuery.isFetching) ||
+    (activeTab === 'attendance' && attendanceQuery.isFetching) ||
+    (activeTab === 'visits' && visitsQuery.isFetching) ||
+    (activeTab === 'assignments' && assignmentsQuery.isFetching) ||
+    (activeTab === 'workforce' && workforceQuery.isFetching) ||
+    (activeTab === 'customers' && customersQuery.isFetching);
+
   const handleExportCsv = async () => {
-    if (!filtersValid) {
+    if (isSuperAdmin || isExporting) return;
+    if (!rangeValidation.valid) {
       notify({
         tone: 'error',
         title: 'Invalid date range',
-        description: 'Select both start and end dates before exporting.',
+        description: rangeValidation.message,
       });
       return;
     }
@@ -164,36 +241,67 @@ export default function AnalyticsPage() {
       notify({
         tone: 'success',
         title: 'CSV exported',
-        description: `Downloaded ${exportSection} analytics report.`,
+        description: `Downloaded ${exportSection} analytics report for current filters.`,
       });
     } catch (err) {
       notify({
         tone: 'error',
         title: 'Export failed',
-        description: err instanceof Error ? err.message : 'Unable to export CSV',
+        description: err instanceof Error ? err.message : 'Unable to export CSV report',
       });
     } finally {
       setIsExporting(false);
     }
   };
 
+  const platformOrgOptions: SelectOption[] = React.useMemo(
+    () => [
+      { value: '', label: 'All Client Organizations' },
+      ...(platformOrgsQuery.data?.items ?? []).map((org) => ({
+        value: org.id,
+        label: org.name,
+      })),
+    ],
+    [platformOrgsQuery.data?.items],
+  );
+
+  if (authLoading) {
+    return <AnalyticsLoading />;
+  }
+
   if (!user) return null;
 
+  const activePeriod =
+    overviewQuery.data?.period ??
+    attendanceQuery.data?.period ??
+    visitsQuery.data?.period ??
+    assignmentsQuery.data?.period ??
+    workforceQuery.data?.period ??
+    customersQuery.data?.period ??
+    platformQuery.data?.period;
+
   const activeTimezone =
-    overviewQuery.data?.period.timezone ??
-    platformQuery.data?.period.timezone ??
-    user.organization?.timezone ??
-    'UTC';
-  const activeTimezoneScope =
-    overviewQuery.data?.period.timezoneScope ??
-    (isSuperAdmin && !filters.organizationId ? 'PLATFORM_UTC' : 'ORGANIZATION');
+    activePeriod?.timezone ??
+    (isSuperAdmin ? 'UTC' : user.organization?.timezone ?? 'UTC');
+
+  const activeTimezoneScope: 'ORGANIZATION' | 'PLATFORM_UTC' = isSuperAdmin
+    ? 'PLATFORM_UTC'
+    : 'ORGANIZATION';
+
+  const periodLabel = activePeriod
+    ? `${activePeriod.startDate} → ${activePeriod.endDate}`
+    : undefined;
+
+  const prevPeriodLabel = overviewQuery.data?.period
+    ? `${overviewQuery.data.period.prevStartDate} → ${overviewQuery.data.period.prevEndDate}`
+    : undefined;
 
   const renderTabBody = () => {
-    if (!filtersValid) {
+    if (!rangeValidation.valid) {
       return (
         <ErrorState
-          title="Select a custom date range"
-          description="Choose both start date and end date to load analytics for your custom range."
+          title="Invalid custom date range"
+          description={rangeValidation.message}
         />
       );
     }
@@ -219,6 +327,8 @@ export default function AnalyticsPage() {
           <OverviewTab
             data={overviewQuery.data}
             activityEvents={activityQuery.data?.items ?? []}
+            activityError={activityQuery.isError}
+            onRetryActivity={() => void activityQuery.refetch()}
             isSuperAdmin={isSuperAdmin}
           />
         ) : null;
@@ -245,7 +355,7 @@ export default function AnalyticsPage() {
 
       case 'visits':
         if (visitsQuery.isLoading && !visitsQuery.data) {
-          return <AnalyticsSectionSkeleton kpiCount={4} charts={2} hasTable />;
+          return <AnalyticsSectionSkeleton kpiCount={4} charts={3} hasTable />;
         }
         if (visitsQuery.isError) {
           return (
@@ -318,12 +428,12 @@ export default function AnalyticsPage() {
           );
         }
         return customersQuery.data ? (
-          <CustomersAnalyticsTab data={customersQuery.data} />
+          <CustomersAnalyticsTab data={customersQuery.data} isTeamLeader={isTeamLeader} />
         ) : null;
 
       case 'platform':
         if (platformQuery.isLoading && !platformQuery.data) {
-          return <AnalyticsSectionSkeleton kpiCount={4} charts={2} hasTable />;
+          return <PlatformAnalyticsSkeleton />;
         }
         if (platformQuery.isError) {
           return (
@@ -337,49 +447,79 @@ export default function AnalyticsPage() {
             />
           );
         }
-        return platformQuery.data ? <PlatformAnalyticsTab data={platformQuery.data} /> : null;
+        return platformQuery.data ? (
+          <PlatformAnalyticsTab
+            data={platformQuery.data}
+            aiAdmin={aiAdminQuery.data}
+            aiAdminLoading={aiAdminQuery.isLoading}
+            aiAdminError={aiAdminQuery.isError}
+            onRetryAiAdmin={() => void aiAdminQuery.refetch()}
+          />
+        ) : null;
     }
   };
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">
-          {isSuperAdmin ? 'Platform Governance Analytics' : 'Operational Analytics & Reporting'}
-        </h1>
-        <p className="mt-1 text-sm text-muted">
-          {isSuperAdmin
-            ? 'Platform-wide organization growth, tenant status distribution, and administrative directory scale.'
-            : user.role === SystemRole.TEAM_LEADER
-              ? 'Team-scoped attendance, visit verification, assignment, and employee productivity analytics.'
-              : 'Organization-wide attendance, customer visit, assignment, and workforce analytics.'}
-        </p>
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+              {isSuperAdmin ? 'Platform Governance Analytics' : 'Operational Analytics & Reporting'}
+            </h1>
+            <Badge variant="outline" className="text-xs">
+              {isSuperAdmin
+                ? 'Platform UTC Governance'
+                : isTeamLeader
+                  ? 'Team Scope'
+                  : 'Organization Scope'}
+            </Badge>
+          </div>
+          <p className="mt-1 text-sm text-muted">
+            {isSuperAdmin
+              ? 'Platform-wide organization growth, tenant structural scale, and authorized AI infrastructure quota health.'
+              : isTeamLeader
+                ? 'Team-scoped Field Agent attendance, visit verification, assignment execution, and customer activity.'
+                : 'Organization-wide Field Agent attendance, visit verification, assignments, workforce, and customer engagement.'}
+          </p>
+        </div>
       </div>
 
+      {/* Filters */}
       {isSuperAdmin ? (
-        platformOrgsQuery.data && platformOrgsQuery.data.items.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 shadow-[var(--tm-shadow-sm)]">
-            <div className="flex items-center gap-2 text-xs text-muted">
-              <Globe className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>Scope: Platform UTC governance metrics</span>
-            </div>
-            <select
-              aria-label="Filter platform analytics by organization"
-              value={filters.organizationId}
-              onChange={(e) =>
-                setFilters({ ...filters, organizationId: e.target.value })
-              }
-              className="h-9 rounded-lg border border-border-strong bg-surface px-3 text-xs text-foreground"
-            >
-              <option value="">All Client Organizations</option>
-              {platformOrgsQuery.data.items.map((org) => (
-                <option key={org.id} value={org.id}>
-                  {org.name}
-                </option>
-              ))}
-            </select>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 shadow-[var(--tm-shadow-sm)]">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <Globe className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span>Scope: Platform UTC governance metrics</span>
+            {periodLabel ? (
+              <Badge variant="neutral" className="font-mono text-[11px]">
+                {periodLabel}
+              </Badge>
+            ) : null}
           </div>
-        ) : null
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="min-w-[220px] flex-1 sm:flex-none">
+              <Select
+                id="platform-analytics-org-select"
+                aria-label="Filter platform analytics by organization"
+                options={platformOrgOptions}
+                value={filters.organizationId}
+                onChange={(val) => setFilters({ ...filters, organizationId: val })}
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleRefreshActive}
+              isLoading={isRefreshingActive}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Refresh
+            </Button>
+          </div>
+        </div>
       ) : (
         <AnalyticsFiltersBar
           role={user.role}
@@ -387,17 +527,22 @@ export default function AnalyticsPage() {
           options={filterOptionsQuery.data}
           timezone={activeTimezone}
           timezoneScope={activeTimezoneScope}
+          periodLabel={periodLabel}
+          prevPeriodLabel={prevPeriodLabel}
+          isRefreshing={isRefreshingActive}
           isExporting={isExporting}
           onChange={setFilters}
           onReset={() => setFilters(DEFAULT_ANALYTICS_FILTERS)}
+          onRefresh={handleRefreshActive}
           onExportCsv={() => void handleExportCsv()}
         />
       )}
 
+      {/* Horizontal Scrollable Accessible Tab Strip */}
       <div
         role="tablist"
         aria-label="Analytics sections"
-        className="flex flex-wrap gap-1.5 border-b border-border pb-2"
+        className="flex flex-nowrap gap-1.5 overflow-x-auto border-b border-border pb-2"
       >
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -409,20 +554,23 @@ export default function AnalyticsPage() {
               role="tab"
               aria-selected={isActive}
               onClick={() => {
-                setActiveTab(tab.key);
-                if (typeof window !== 'undefined' && window.location.hash) {
-                  window.history.replaceState(null, '', '/analytics');
-                  window.dispatchEvent(new Event('tm:hashchange'));
+                setSelectedTab(tab.key);
+                if (!isSuperAdmin && typeof window !== 'undefined') {
+                  const nextUrl = tab.key === 'overview' ? '/analytics' : `/analytics?tab=${tab.key}`;
+                  router.replace(nextUrl, { scroll: false });
+                  window.dispatchEvent(
+                    new CustomEvent('tm:hashchange', { detail: { hash: '' } }),
+                  );
                 }
               }}
               className={cn(
-                'inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors cursor-pointer',
+                'inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 isActive
                   ? 'bg-primary text-white shadow-xs'
                   : 'text-muted hover:bg-primary-tint/60 hover:text-primary',
               )}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
               {tab.label}
             </button>
           );
@@ -431,5 +579,13 @@ export default function AnalyticsPage() {
 
       {renderTabBody()}
     </div>
+  );
+}
+
+export default function AnalyticsPage() {
+  return (
+    <React.Suspense fallback={<AnalyticsLoading />}>
+      <AnalyticsWorkspace />
+    </React.Suspense>
   );
 }

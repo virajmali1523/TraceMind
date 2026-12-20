@@ -84,7 +84,7 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
     const releaseAttendance = await createDeferredRoute(page, '**/api/v1/attendance?*');
 
     await page.locator('#sidebar-navigation').getByRole('link', { name: 'Attendance' }).click();
-    const tableLoading = page.getByRole('status', { name: 'Loading table records' });
+    const tableLoading = page.getByRole('status', { name: 'Loading attendance directory' });
     await expect(tableLoading).toBeVisible();
 
     // Verify prefers-reduced-motion disables shimmer animation CSS while keeping visible base
@@ -94,11 +94,11 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
     });
     expect(shimmerAnimation).toBe('none');
 
-    // Matching Records heading must not show "0" while loading
-    await expect(page.getByText('Matching Records')).toHaveCount(0);
+    // Attendance summary KPIs must not render before data resolves
+    await expect(page.getByText('Attendance Rate')).toHaveCount(0);
 
     await releaseAttendance();
-    await expect(page.getByText('Matching Records')).toBeVisible();
+    await expect(page.getByText('Attendance Rate')).toBeVisible();
 
     // Filtered EmptyState check without showing skeleton indefinitely
     await page.route('**/api/v1/attendance?*', (route) =>
@@ -115,15 +115,15 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
       }),
     );
     await page.getByLabel(/Search attendance/i).fill('no-such-agent-xyz');
-    await expect(page.getByText('No attendance records found')).toBeVisible();
-    await expect(page.getByRole('status', { name: 'Loading table records' })).toHaveCount(0);
+    await expect(page.getByText('No matching attendance records')).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Loading attendance directory' })).toHaveCount(0);
     await page.unroute('**/api/v1/attendance?*');
 
     // Responsive check on slow /visits at 390px mobile
     await page.setViewportSize({ width: 390, height: 844 });
     const releaseVisits = await createDeferredRoute(page, '**/api/v1/visits?*');
     await page.goto('/visits');
-    await expect(page.getByRole('status', { name: 'Loading table records' })).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Loading visits directory' })).toBeVisible();
     const overflow390 = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
@@ -148,7 +148,7 @@ test.describe('Phase 2C.3.3A Shimmer & Loading States', () => {
     // Filter bar & tablist remain visible while only section loads
     await expect(page.getByRole('tablist', { name: 'Analytics sections' })).toBeVisible();
     await releaseAnalytics();
-    await expect(page.getByText('TOTAL EMPLOYEES')).toBeVisible();
+    await expect(page.getByText(/Total Field Agents/i).first()).toBeVisible();
 
     // Pending intelligence request + immediate logout must clear cleanly to /login
     await page.route('**/api/v1/intelligence/anomalies?*', async (route) => {

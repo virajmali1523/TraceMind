@@ -1,5 +1,7 @@
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsIn,
@@ -60,6 +62,16 @@ export class AttendanceQueryDto extends PaginationQueryDto {
   @IsEnum(SystemRole)
   @IsOptional()
   role?: SystemRole;
+
+  @ApiPropertyOptional({
+    description: 'Filter only open/incomplete sessions (punched in without punch-out)',
+  })
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? undefined : value === true || value === 'true',
+  )
+  @IsBoolean()
+  @IsOptional()
+  incompleteOnly?: boolean;
 }
 
 export class AttendancePunchDto {

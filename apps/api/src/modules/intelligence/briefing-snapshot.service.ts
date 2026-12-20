@@ -65,13 +65,14 @@ export class BriefingSnapshotService {
     periodStartKey: string;
     periodEndKey: string;
     timezone: string;
+    scopeQualifier?: string;
   }): string {
     const raw = [
       BRIEFING_SNAPSHOT_VERSION,
       params.briefingType,
       params.scopeType,
       params.organizationId ?? 'platform',
-      params.teamId ?? 'all',
+      params.teamId ?? params.scopeQualifier ?? 'all',
       params.periodStartKey,
       params.periodEndKey,
       params.timezone,
@@ -330,6 +331,7 @@ export class BriefingSnapshotService {
           }
         : {
             comparisons: overview.comparisons.slice(0, 10),
+            trends: (overview.trends ?? []).slice(-31),
           }),
     };
 
@@ -395,6 +397,13 @@ export class BriefingSnapshotService {
     const asnRate = metricsMap.get('assignmentCompletionRate')?.value ?? 0;
     const overdue = metricsMap.get('overdueAssignments')?.value ?? 0;
 
+    const attTotal = metricsMap.get('attendanceTotalRecorded')?.value ?? 0;
+    const verEligible =
+      metricsMap.get('visitVerificationRate')?.denominator ??
+      ((metricsMap.get('completedVisits')?.value ?? 0) > 0 ? 1 : 0);
+    const asnMetric = metricsMap.get('assignmentCompletionRate');
+    const asnUnavailable = asnMetric?.dataAvailability === 'zero_records';
+
     let executiveSummary: string;
     if (!snapshot.hasOperationalRecords) {
       executiveSummary =
@@ -403,11 +412,18 @@ export class BriefingSnapshotService {
         `${activeEmp} of ${totalEmp} field employees are active in scope, with zero attendance, ` +
         `visit, or assignment activity recorded during this period.`;
     } else {
+      const attText =
+        attTotal > 0 ? `${attRate}%` : 'unavailable (zero recorded entries)';
+      const verText =
+        verEligible > 0 ? `${verRate}%` : 'unavailable (zero eligible visits)';
+      const asnText = !asnUnavailable
+        ? `${asnRate}%`
+        : 'unavailable (zero non-cancelled assignments)';
       executiveSummary =
         `System-generated summary for ${snapshot.scopeLabel} (${snapshot.period.startDate} to ` +
         `${snapshot.period.endDate}, ${snapshot.period.timezone}${partialNote}): ` +
-        `Recorded attendance rate was ${attRate}%, completed visits totaled ${compVisits} ` +
-        `(verification rate ${verRate}%), assignment completion stood at ${asnRate}%, ` +
+        `Recorded Field Agent attendance rate was ${attText}, completed visits totaled ${compVisits} ` +
+        `(verification rate ${verText}), assignment completion stood at ${asnText}, ` +
         `and ${overdue} assignments are currently overdue.`;
     }
     if (fallbackReason) {
@@ -512,6 +528,20 @@ export class BriefingSnapshotService {
       );
     }
 
+    const attPresentEquivalent =
+      attendance.metrics.presentRecords +
+      attendance.metrics.lateRecords +
+      attendance.metrics.halfDayRecords;
+    const visitEligibleDenominator =
+      visits.metrics.verificationEligibleDenominator ??
+      (overview.denominators?.visitEligibleForVerification ??
+        (visits.metrics.completedVisits > 0 ? visits.metrics.completedVisits : 0));
+    const assignmentEligibleDenominator =
+      overview.denominators?.assignmentEligible ?? assignments.metrics.totalAssignments;
+    const geofenceEvaluatedCount = visits.metrics.geofenceEvaluatedCount ?? 0;
+    const withinGeofenceCount = visits.metrics.withinGeofenceCount ?? 0;
+    const geofenceComplianceRate = visits.metrics.geofenceComplianceRate ?? 0;
+
     metrics.push(
       {
         key: 'activeEmployees',
@@ -525,6 +555,9 @@ export class BriefingSnapshotService {
         comparisonMode: 'none',
         direction: 'na',
         dataAvailability: overview.kpis.totalEmployees.current > 0 ? 'available' : 'zero_records',
+        numerator: overview.kpis.activeEmployees.current,
+        denominator: overview.kpis.totalEmployees.current,
+        scopeNote: 'Field Agents only',
       },
       {
         key: 'totalEmployees',
@@ -538,13 +571,15 @@ export class BriefingSnapshotService {
         comparisonMode: 'none',
         direction: 'na',
         dataAvailability: overview.kpis.totalEmployees.current > 0 ? 'available' : 'zero_records',
+        scopeNote: 'Field Agents only',
       },
       {
         key: 'attendanceRate',
         label: 'Attendance Rate',
         value: attendance.metrics.attendanceRate,
         unit: 'percent',
-        formattedValue: `${attendance.metrics.attendanceRate}%`,
+        formattedValue:
+          attendance.metrics.totalRecorded > 0 ? `${attendance.metrics.attendanceRate}%` : '—',
         previousValue: overview.kpis.attendanceRate.previous,
         delta: overview.kpis.attendanceRate.delta,
         deltaPercent: overview.kpis.attendanceRate.deltaPercent,
@@ -556,6 +591,9 @@ export class BriefingSnapshotService {
               ? 'missing_baseline'
               : 'available'
             : 'zero_records',
+        numerator: attPresentEquivalent,
+        denominator: attendance.metrics.totalRecorded,
+        scopeNote: 'Field Agents only',
       },
       {
         key: 'attendanceTotalRecorded',
@@ -569,6 +607,7 @@ export class BriefingSnapshotService {
         comparisonMode: 'none',
         direction: 'na',
         dataAvailability: attendance.metrics.totalRecorded > 0 ? 'available' : 'zero_records',
+        scopeNote: 'Field Agents only',
       },
       {
         key: 'lateAttendance',
@@ -582,6 +621,7 @@ export class BriefingSnapshotService {
         comparisonMode: 'none',
         direction: 'na',
         dataAvailability: attendance.metrics.totalRecorded > 0 ? 'available' : 'zero_records',
+        scopeNote: 'Field Agents only',
       },
       {
         key: 'completedVisits',
@@ -596,13 +636,16 @@ export class BriefingSnapshotService {
           overview.kpis.completedVisits.previous === null ? 'none' : 'relative_percent',
         direction: overview.kpis.completedVisits.direction,
         dataAvailability: visits.metrics.totalVisits > 0 ? 'available' : 'zero_records',
+        denominator: visits.metrics.totalVisits,
+        scopeNote: 'Checked-out customer visits',
       },
       {
         key: 'visitVerificationRate',
         label: 'Visit Verification Rate',
         value: visits.metrics.visitVerificationRate,
         unit: 'percent',
-        formattedValue: `${visits.metrics.visitVerificationRate}%`,
+        formattedValue:
+          visitEligibleDenominator > 0 ? `${visits.metrics.visitVerificationRate}%` : '—',
         previousValue: overview.kpis.visitVerificationRate.previous,
         delta: overview.kpis.visitVerificationRate.delta,
         deltaPercent: overview.kpis.visitVerificationRate.deltaPercent,
@@ -610,11 +653,14 @@ export class BriefingSnapshotService {
           overview.kpis.visitVerificationRate.previous === null ? 'none' : 'percentage_points',
         direction: overview.kpis.visitVerificationRate.direction,
         dataAvailability:
-          visits.metrics.totalVisits > 0
+          visitEligibleDenominator > 0
             ? overview.kpis.visitVerificationRate.previous === null
               ? 'missing_baseline'
               : 'available'
             : 'zero_records',
+        numerator: visits.metrics.verifiedVisits ?? null,
+        denominator: visitEligibleDenominator,
+        scopeNote: 'Checked-in & completed visits',
       },
       {
         key: 'pendingVerificationVisits',
@@ -630,11 +676,31 @@ export class BriefingSnapshotService {
         dataAvailability: visits.metrics.totalVisits > 0 ? 'available' : 'zero_records',
       },
       {
+        key: 'geofenceCompliance',
+        label: 'Geofence Compliance Rate',
+        value: geofenceEvaluatedCount > 0 ? geofenceComplianceRate : 0,
+        unit: 'percent',
+        formattedValue: geofenceEvaluatedCount > 0 ? `${geofenceComplianceRate}%` : '—',
+        previousValue: null,
+        delta: null,
+        deltaPercent: null,
+        comparisonMode: 'none',
+        direction: 'na',
+        dataAvailability: geofenceEvaluatedCount > 0 ? 'available' : 'zero_records',
+        numerator: withinGeofenceCount,
+        denominator: geofenceEvaluatedCount,
+        scopeNote:
+          geofenceEvaluatedCount > 0
+            ? `${geofenceEvaluatedCount} coordinate-evaluated visits`
+            : 'Not evaluated (missing coordinates)',
+      },
+      {
         key: 'assignmentCompletionRate',
         label: 'Assignment Completion Rate',
         value: assignments.metrics.completionRate,
         unit: 'percent',
-        formattedValue: `${assignments.metrics.completionRate}%`,
+        formattedValue:
+          assignmentEligibleDenominator > 0 ? `${assignments.metrics.completionRate}%` : '—',
         previousValue: overview.kpis.assignmentCompletionRate.previous,
         delta: overview.kpis.assignmentCompletionRate.delta,
         deltaPercent: overview.kpis.assignmentCompletionRate.deltaPercent,
@@ -642,11 +708,14 @@ export class BriefingSnapshotService {
           overview.kpis.assignmentCompletionRate.previous === null ? 'none' : 'percentage_points',
         direction: overview.kpis.assignmentCompletionRate.direction,
         dataAvailability:
-          assignments.metrics.totalAssignments > 0
+          assignmentEligibleDenominator > 0
             ? overview.kpis.assignmentCompletionRate.previous === null
               ? 'missing_baseline'
               : 'available'
             : 'zero_records',
+        numerator: assignments.metrics.completedCount,
+        denominator: assignmentEligibleDenominator,
+        scopeNote: 'Non-cancelled assignments',
       },
       {
         key: 'overdueAssignments',

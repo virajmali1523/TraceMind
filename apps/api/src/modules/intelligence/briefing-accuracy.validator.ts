@@ -26,13 +26,14 @@ export interface AccuracyValidationResult {
 }
 
 const METRIC_PHRASE_MAP: Array<{ keys: string[]; pattern: RegExp }> = [
-  { keys: ['attendanceRate'], pattern: /\battendance\s+rate\b/i },
+  { keys: ['attendanceRate'], pattern: /\b(?:field\s+agent\s+)?attendance\s+rate\b/i },
   { keys: ['visitVerificationRate'], pattern: /\b(?:visit\s+)?verification\s+rate\b/i },
+  { keys: ['geofenceCompliance'], pattern: /\bgeofence\s+compliance(?:\s+rate)?\b/i },
   { keys: ['assignmentCompletionRate'], pattern: /\bassignment\s+completion(?:\s+rate)?\b/i },
   { keys: ['completedVisits'], pattern: /\bcompleted\s+visits?\b/i },
   { keys: ['overdueAssignments'], pattern: /\boverdue\s+assignments?\b/i },
-  { keys: ['activeEmployees'], pattern: /\bactive\s+(?:field\s+)?(?:employees?|workforce)\b/i },
-  { keys: ['totalEmployees'], pattern: /\btotal\s+(?:field\s+)?employees?\b/i },
+  { keys: ['activeEmployees'], pattern: /\bactive\s+(?:field\s+)?(?:employees?|agents?|workforce)\b/i },
+  { keys: ['totalEmployees'], pattern: /\btotal\s+(?:field\s+)?(?:employees?|agents?)\b/i },
   { keys: ['pendingVerificationVisits'], pattern: /\bpending\s+verifications?\b/i },
 ];
 

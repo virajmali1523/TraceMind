@@ -13,6 +13,7 @@ const TEAM_1_ID = '33333333-3333-4333-8333-333333333331';
 const TEAM_2_ID = '33333333-3333-4333-8333-333333333332';
 
 const IDS = {
+  superAdmin: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
   orgAAdmin: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
   tl1: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',
   tl2: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
@@ -20,7 +21,10 @@ const IDS = {
   emp4: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6',
   custA: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
   custB: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+  asnTeam1: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
   asnTeam2: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2',
+  visitTeam1: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+  visitTeam2: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2',
 };
 
 describe('Customers & Assignments Module Isolation (e2e)', () => {
@@ -60,6 +64,17 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
   });
 
   const users = [
+    {
+      id: IDS.superAdmin,
+      organizationId: null,
+      email: 'viraj@gmail.com',
+      firstName: 'Platform',
+      lastName: 'Owner',
+      status: 'ACTIVE',
+      deletedAt: null,
+      role: buildRole(SystemRole.SUPER_ADMIN),
+      organization: null,
+    },
     {
       id: IDS.orgAAdmin,
       organizationId: ORG_A_ID,
@@ -155,7 +170,54 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
     },
   ];
 
+  const visits: Array<Record<string, unknown>> = [
+    {
+      id: IDS.visitTeam1,
+      organizationId: ORG_A_ID,
+      customerId: IDS.custA,
+      agentId: IDS.emp1,
+      status: 'CHECKED_OUT',
+      verificationStatus: 'VERIFIED',
+      checkedInAt: new Date('2026-12-18T09:00:00Z'),
+      checkedOutAt: new Date('2026-12-18T09:45:00Z'),
+      isWithinGeofence: true,
+      deletedAt: null,
+      createdAt: new Date('2026-12-18T09:00:00Z'),
+      agent: { id: IDS.emp1, firstName: 'Emp', lastName: 'One' },
+    },
+    {
+      id: IDS.visitTeam2,
+      organizationId: ORG_A_ID,
+      customerId: IDS.custA,
+      agentId: IDS.emp4,
+      status: 'CHECKED_OUT',
+      verificationStatus: 'PENDING_REVIEW',
+      checkedInAt: new Date('2026-12-18T11:00:00Z'),
+      checkedOutAt: new Date('2026-12-18T11:45:00Z'),
+      isWithinGeofence: false,
+      deletedAt: null,
+      createdAt: new Date('2026-12-18T11:00:00Z'),
+      agent: { id: IDS.emp4, firstName: 'Emp', lastName: 'Four' },
+    },
+  ];
+
   const assignments: Array<Record<string, unknown>> = [
+    {
+      id: IDS.asnTeam1,
+      organizationId: ORG_A_ID,
+      customerId: IDS.custA,
+      assigneeId: IDS.emp1,
+      teamId: TEAM_1_ID,
+      title: 'Team 1 Authorized Task',
+      status: AssignmentStatus.ASSIGNED,
+      priority: 'MEDIUM',
+      dueAt: null,
+      deletedAt: null,
+      createdAt: new Date('2026-12-18T08:00:00Z'),
+      customer: customers[0],
+      assignee: { id: IDS.emp1, firstName: 'Emp', lastName: 'One' },
+      team: teams[0],
+    },
     {
       id: IDS.asnTeam2,
       organizationId: ORG_A_ID,
@@ -165,12 +227,71 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
       title: 'Team 2 Confidential Task',
       status: AssignmentStatus.ASSIGNED,
       priority: 'HIGH',
+      dueAt: null,
       deletedAt: null,
+      createdAt: new Date('2026-12-18T10:00:00Z'),
       customer: customers[0],
-      assignee: users[3],
+      assignee: { id: IDS.emp4, firstName: 'Emp', lastName: 'Four' },
       team: teams[1],
     },
   ];
+
+  const matchRelationWhere = (
+    row: Record<string, unknown>,
+    where: Record<string, unknown> | undefined,
+  ): boolean => {
+    if (!where) return true;
+    for (const [key, cond] of Object.entries(where)) {
+      if (cond === undefined) continue;
+      if (key === 'AND' && Array.isArray(cond)) {
+        if (!cond.every((branch) => matchRelationWhere(row, branch as Record<string, unknown>))) {
+          return false;
+        }
+        continue;
+      }
+      if (key === 'OR' && Array.isArray(cond)) {
+        if (!cond.some((branch) => matchRelationWhere(row, branch as Record<string, unknown>))) {
+          return false;
+        }
+        continue;
+      }
+      if (cond !== null && typeof cond === 'object' && 'in' in (cond as Record<string, unknown>)) {
+        const list = (cond as { in: unknown[] }).in;
+        if (!list.includes(row[key])) return false;
+        continue;
+      }
+      if (row[key] !== cond) return false;
+    }
+    return true;
+  };
+
+  const projectCustomerWithRelations = (
+    c: Record<string, unknown>,
+    select?: Record<string, unknown>,
+  ) => {
+    const countSelect = (select?._count as { select?: Record<string, { where?: Record<string, unknown> }> })?.select;
+    const assignmentsCountWhere = countSelect?.assignments?.where;
+    const visitsCountWhere = countSelect?.visits?.where;
+    const customerAssignments = assignments.filter((a) => a.customerId === c.id && a.deletedAt === null);
+    const customerVisits = visits.filter((v) => v.customerId === c.id && v.deletedAt === null);
+
+    const out: Record<string, unknown> = {
+      ...c,
+      _count: {
+        assignments: customerAssignments.filter((a) => matchRelationWhere(a, assignmentsCountWhere)).length,
+        visits: customerVisits.filter((v) => matchRelationWhere(v, visitsCountWhere)).length,
+      },
+    };
+    if (select && 'visits' in select) {
+      const visitsWhere = (select.visits as { where?: Record<string, unknown> })?.where;
+      out.visits = customerVisits.filter((v) => matchRelationWhere(v, visitsWhere));
+    }
+    if (select && 'assignments' in select) {
+      const assignmentsWhere = (select.assignments as { where?: Record<string, unknown> })?.where;
+      out.assignments = customerAssignments.filter((a) => matchRelationWhere(a, assignmentsWhere));
+    }
+    return out;
+  };
 
   beforeAll(async () => {
     const mockPrisma: Record<string, unknown> = {
@@ -216,20 +337,39 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
         ),
       },
       customer: {
-        findMany: jest.fn(async ({ where }: { where: { organizationId: string } }) =>
-          customers.filter((c) => c.organizationId === where.organizationId && c.deletedAt === null),
+        findMany: jest.fn(
+          async ({
+            where,
+            select,
+          }: {
+            where: { organizationId: string };
+            select?: Record<string, unknown>;
+          }) =>
+            customers
+              .filter((c) => c.organizationId === where.organizationId && c.deletedAt === null)
+              .map((c) => projectCustomerWithRelations(c, select)),
         ),
         count: jest.fn(async ({ where }: { where: { organizationId: string } }) =>
           customers.filter((c) => c.organizationId === where.organizationId && c.deletedAt === null)
             .length,
         ),
-        findFirst: jest.fn(async ({ where }: { where: { id: string; organizationId: string } }) =>
-          customers.find(
-            (c) =>
-              c.id === where.id &&
-              c.organizationId === where.organizationId &&
-              c.deletedAt === null,
-          ) ?? null,
+        findFirst: jest.fn(
+          async ({
+            where,
+            select,
+          }: {
+            where: { id: string; organizationId: string };
+            select?: Record<string, unknown>;
+          }) => {
+            const found =
+              customers.find(
+                (c) =>
+                  c.id === where.id &&
+                  c.organizationId === where.organizationId &&
+                  c.deletedAt === null,
+              ) ?? null;
+            return found ? projectCustomerWithRelations(found, select) : null;
+          },
         ),
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
           const rec = {
@@ -243,19 +383,11 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
         }),
       },
       assignment: {
-        findMany: jest.fn(async ({ where }: { where: { organizationId: string; assigneeId?: string } }) =>
-          assignments.filter(
-            (a) =>
-              a.organizationId === where.organizationId &&
-              (!where.assigneeId || a.assigneeId === where.assigneeId),
-          ),
+        findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+          assignments.filter((a) => matchRelationWhere(a, where)),
         ),
-        count: jest.fn(async ({ where }: { where: { organizationId: string; assigneeId?: string } }) =>
-          assignments.filter(
-            (a) =>
-              a.organizationId === where.organizationId &&
-              (!where.assigneeId || a.assigneeId === where.assigneeId),
-          ).length,
+        count: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+          assignments.filter((a) => matchRelationWhere(a, where)).length,
         ),
         findFirst: jest.fn(async ({ where }: { where: { id: string; organizationId: string } }) =>
           assignments.find(
@@ -311,7 +443,7 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
 
   const signToken = (
     userId: string,
-    orgId: string,
+    orgId: string | null,
     role: SystemRole,
     email: string,
     platform: 'web' | 'mobile' = 'web',
@@ -418,5 +550,97 @@ describe('Customers & Assignments Module Isolation (e2e)', () => {
       .set('Authorization', `Bearer ${empMobileToken}`)
       .send({ status: 'CANCELLED' })
       .expect(403);
+  });
+
+  it('Enforces role-scoped customer relation counts and nested details across multi-team shared customers', async () => {
+    const superAdminToken = await signToken(
+      IDS.superAdmin,
+      null,
+      SystemRole.SUPER_ADMIN,
+      'viraj@gmail.com',
+    );
+    const oaToken = await signToken(
+      IDS.orgAAdmin,
+      ORG_A_ID,
+      SystemRole.ORGANIZATION_ADMIN,
+      'demo.org@gmail.com',
+    );
+    const tl1Token = await signToken(
+      IDS.tl1,
+      ORG_A_ID,
+      SystemRole.TEAM_LEADER,
+      'demo.tl1@gmail.com',
+    );
+    const emp1Token = await signToken(
+      IDS.emp1,
+      ORG_A_ID,
+      SystemRole.FIELD_AGENT,
+      'demo.emp1@gmail.com',
+      'mobile',
+    );
+
+    // SUPER_ADMIN denied client customer directory & detail
+    await request(app!.getHttpServer())
+      .get('/api/v1/customers')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get(`/api/v1/customers/${IDS.custA}`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(403);
+
+    // ORGANIZATION_ADMIN sees both Team 1 & Team 2 relations on shared custA
+    const oaList = await request(app!.getHttpServer())
+      .get('/api/v1/customers')
+      .set('Authorization', `Bearer ${oaToken}`)
+      .expect(200);
+    const oaCustA = oaList.body.data.items.find((c: { id: string }) => c.id === IDS.custA);
+    expect(oaCustA._count).toEqual({ assignments: 3, visits: 2 });
+
+    const oaDetail = await request(app!.getHttpServer())
+      .get(`/api/v1/customers/${IDS.custA}`)
+      .set('Authorization', `Bearer ${oaToken}`)
+      .expect(200);
+    expect(oaDetail.body.data.assignments.map((a: { id: string }) => a.id)).toEqual(
+      expect.arrayContaining([IDS.asnTeam1, IDS.asnTeam2]),
+    );
+    expect(oaDetail.body.data.assignments).toHaveLength(3);
+    expect(oaDetail.body.data.visits.map((v: { id: string }) => v.id)).toEqual(
+      expect.arrayContaining([IDS.visitTeam1, IDS.visitTeam2]),
+    );
+
+    // TEAM_LEADER sees shared customer master data, but ONLY Team 1 assignments & visits
+    const tlList = await request(app!.getHttpServer())
+      .get('/api/v1/customers')
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .expect(200);
+    const tlCustA = tlList.body.data.items.find((c: { id: string }) => c.id === IDS.custA);
+    expect(tlCustA._count).toEqual({ assignments: 2, visits: 1 });
+
+    const tlDetail = await request(app!.getHttpServer())
+      .get(`/api/v1/customers/${IDS.custA}`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .expect(200);
+    const tlAsnIds = tlDetail.body.data.assignments.map((a: { id: string }) => a.id);
+    expect(tlAsnIds).toContain(IDS.asnTeam1);
+    expect(tlAsnIds).not.toContain(IDS.asnTeam2);
+    expect(tlDetail.body.data.visits.map((v: { id: string }) => v.id)).toEqual([IDS.visitTeam1]);
+
+    // FIELD_AGENT sees only own assignments & visits on shared custA
+    const empList = await request(app!.getHttpServer())
+      .get('/api/v1/customers')
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .expect(200);
+    const empCustA = empList.body.data.items.find((c: { id: string }) => c.id === IDS.custA);
+    expect(empCustA._count).toEqual({ assignments: 2, visits: 1 });
+
+    const empDetail = await request(app!.getHttpServer())
+      .get(`/api/v1/customers/${IDS.custA}`)
+      .set('Authorization', `Bearer ${emp1Token}`)
+      .expect(200);
+    const empAsnIds = empDetail.body.data.assignments.map((a: { id: string }) => a.id);
+    expect(empAsnIds).toContain(IDS.asnTeam1);
+    expect(empAsnIds).not.toContain(IDS.asnTeam2);
+    expect(empDetail.body.data.visits.map((v: { id: string }) => v.id)).toEqual([IDS.visitTeam1]);
   });
 });

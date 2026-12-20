@@ -28,6 +28,7 @@ export interface SelectProps {
   className?: string;
   triggerClassName?: string;
   'aria-label'?: string;
+  'data-testid'?: string;
 }
 
 export function Select({
@@ -47,6 +48,7 @@ export function Select({
   className,
   triggerClassName,
   'aria-label': ariaLabel,
+  'data-testid': dataTestId,
 }: SelectProps) {
   const generatedId = React.useId();
   const selectId = id ?? generatedId;
@@ -196,6 +198,7 @@ export function Select({
         id={selectId}
         type="button"
         role="combobox"
+        data-testid={dataTestId}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listboxId : undefined}

@@ -570,12 +570,21 @@ export class RecommendationEngineService {
     expiresAt: Date;
   }): RecommendationCandidate {
     const fingerprint = `${params.organizationId}:${params.ruleDef.ruleCode}:${params.entityKey}`;
+    // Exclude rolling calendar window bounds (periodStart/periodEnd) so midnight UTC rollovers
+    // do not spuriously invalidate evidence hashes when underlying operational metrics are unchanged.
+    const stableMetricRefs = params.metricReferences.map((ref) => ({
+      metricKey: ref.metricKey,
+      observedValue: ref.observedValue,
+      baselineOrThreshold: ref.baselineOrThreshold,
+      unit: ref.unit,
+      scopeLabel: ref.scopeLabel,
+    }));
     const evidenceHash = createHash('sha256')
       .update(
         JSON.stringify({
           ruleVersion: params.ruleDef.ruleVersion,
           priority: params.priority,
-          metricReferences: params.metricReferences,
+          metricReferences: stableMetricRefs,
           sourceAnomalyId: params.sourceAnomalyId,
         }),
       )

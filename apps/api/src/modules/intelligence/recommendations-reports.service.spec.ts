@@ -8,8 +8,10 @@ import type { AuthenticatedUser, IntelligenceReportNarrative } from '@tracemind/
 import { SystemRole } from '@tracemind/shared-types';
 import ExcelJS from 'exceljs';
 import { PrismaService } from '@/database/prisma.service';
+import { AIRecommendationService } from './ai-recommendation.service';
 import { AIReportService } from './ai-report.service';
 import { RecommendationEngineService } from './recommendation-engine.service';
+import { RecommendationSchedulerService } from './recommendation-scheduler.service';
 import {
   RECOMMENDATION_RULE_CODES,
   RECOMMENDATION_RULE_DEFINITIONS,
@@ -200,14 +202,21 @@ describe('RecommendationEngineService & ReportExporterService (Phase 2B.3.6 Unit
     const engine = new RecommendationEngineService(prismaMock, makeConfig());
     const resultA = await engine.evaluateOrganization({ organizationId: ORG_ID, now });
     const resultB = await engine.evaluateOrganization({ organizationId: ORG_ID, now });
+    const resultNextDay = await engine.evaluateOrganization({
+      organizationId: ORG_ID,
+      now: new Date('2026-12-20T10:00:00.000Z'),
+    });
 
     expect(resultA.candidates.length).toBeGreaterThanOrEqual(7);
-    // Determinism check: identical fingerprints & evidence hashes across re-runs
+    // Determinism check: identical fingerprints & evidence hashes across re-runs AND midnight calendar rollovers
     expect(Array.from(resultA.activeFingerprintSet)).toEqual(
       Array.from(resultB.activeFingerprintSet),
     );
     expect(resultA.candidates.map((c) => c.evidenceHash)).toEqual(
       resultB.candidates.map((c) => c.evidenceHash),
+    );
+    expect(resultA.candidates.map((c) => c.evidenceHash)).toEqual(
+      resultNextDay.candidates.map((c) => c.evidenceHash),
     );
 
     const byRule = new Map(resultA.candidates.map((c) => [c.ruleCode, c]));
@@ -587,5 +596,173 @@ describe('RecommendationEngineService & ReportExporterService (Phase 2B.3.6 Unit
     expect(queryArg.select?.tokenUsage).toBeUndefined();
     expect(res.items[0]?.availableFormats).toEqual(['PDF']);
     expect((res.items[0] as unknown as Record<string, unknown>)?.reportSnapshot).toBeUndefined();
+  });
+
+  it('preserves DISMISSED/IMPLEMENTED/IN_PROGRESS/ACKNOWLEDGED lifecycle states across recommendation scheduler ticks and supersedes on new evidence', async () => {
+    const candidateSame = {
+      organizationId: ORG_ID,
+      teamId: TEAM_1,
+      employeeId: EMP_1,
+      customerId: null,
+      sourceAnomalyId: 'anom-1',
+      ruleCode: 'REVIEW_REPEATED_LATE_ATTENDANCE' as const,
+      ruleVersion: 1,
+      category: 'WORKFORCE_COACHING' as const,
+      priority: 'HIGH' as const,
+      title: 'Review repeated late arrivals',
+      summary: '5 late arrivals recorded.',
+      suggestedActionType: 'REVIEW',
+      suggestedActions: ['Review schedule'],
+      metricReferences: [],
+      evidence: { lateCount: 5 },
+      limitations: ['Advisory only'],
+      reportingPeriodStart: new Date('2026-12-06T00:00:00Z'),
+      reportingPeriodEnd: new Date('2026-12-20T00:00:00Z'),
+      fingerprint: `${ORG_ID}:REVIEW_REPEATED_LATE_ATTENDANCE:emp:${EMP_1}`,
+      evidenceHash: 'hash-v1',
+      expiresAt: new Date('2027-01-03T00:00:00Z'),
+    };
+
+    const dismissedRow = {
+      id: 'rec-dismissed-1',
+      organizationId: ORG_ID,
+      teamId: TEAM_1,
+      priority: 'HIGH',
+      status: 'DISMISSED',
+      title: candidateSame.title,
+      evidenceVersion: 1,
+      evidenceHash: 'hash-v1',
+      fingerprint: candidateSame.fingerprint,
+      implementedAt: null,
+    };
+
+    const inProgressRow = {
+      id: 'rec-prog-1',
+      organizationId: ORG_ID,
+      teamId: TEAM_1,
+      priority: 'MEDIUM',
+      status: 'IN_PROGRESS',
+      title: 'In progress rec',
+      evidenceVersion: 1,
+      evidenceHash: 'hash-prog-1',
+      fingerprint: `${ORG_ID}:REVIEW_INCOMPLETE_ATTENDANCE:emp:${EMP_1}`,
+      implementedAt: null,
+    };
+
+    const createCalls: unknown[] = [];
+    const updateCalls: Array<{ where: unknown; data: Record<string, unknown> }> = [];
+    const expireFindCalls: unknown[] = [];
+
+    const prismaMock = {
+      recommendationGenerationRun: {
+        create: jest.fn(async () => ({ id: 'run-sched-1' })),
+        update: jest.fn(async () => ({
+          id: 'run-sched-1',
+          organizationId: ORG_ID,
+          triggerType: 'SCHEDULED',
+          status: 'COMPLETED',
+          evaluatedCount: 17,
+          generatedCount: 1,
+          skippedCount: 0,
+          expiredCount: 0,
+          createdAt: new Date(),
+          organization: { name: 'Demo Org' },
+        })),
+      },
+      operationalRecommendation: {
+        findFirst: jest.fn(async ({ where }: { where: { fingerprint: string } }) =>
+          where.fingerprint === dismissedRow.fingerprint ? dismissedRow : null,
+        ),
+        update: jest.fn(async (args: { where: unknown; data: Record<string, unknown> }) => {
+          updateCalls.push(args);
+          return { ...dismissedRow, ...args.data };
+        }),
+        create: jest.fn(async (args: { data: Record<string, unknown> }) => {
+          createCalls.push(args.data);
+          return { id: 'rec-followup-2', ...args.data };
+        }),
+        findMany: jest.fn(async (args: { where: unknown }) => {
+          expireFindCalls.push(args.where);
+          return [inProgressRow].filter(() => false);
+        }),
+      },
+      recommendationReviewEvent: {
+        create: jest.fn(async () => ({})),
+      },
+      organization: {
+        findMany: jest.fn(async () => [{ id: ORG_ID }]),
+      },
+      user: {
+        findMany: jest.fn(async () => []),
+      },
+      team: {
+        findFirst: jest.fn(async () => null),
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaMock),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    } as unknown as PrismaService;
+
+    let currentHash = 'hash-v1';
+    const engineMock = {
+      evaluateOrganization: jest.fn(async () => ({
+        organizationId: ORG_ID,
+        evaluatedRuleCount: 17,
+        skippedCount: 0,
+        activeFingerprintSet: new Set([candidateSame.fingerprint]),
+        candidates: [{ ...candidateSame, evidenceHash: currentHash }],
+      })),
+    } as unknown as RecommendationEngineService;
+
+    const acquireLockMock = jest
+      .fn()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    const queueAddMock = jest.fn(async () => ({}));
+
+    const recService = new AIRecommendationService(
+      prismaMock,
+      {} as never,
+      engineMock,
+      {} as never,
+      { createInAppNotification: jest.fn() } as never,
+      {} as never,
+      { acquireLock: acquireLockMock } as never,
+      makeConfig(),
+      { add: queueAddMock } as never,
+    );
+
+    // 1. Scheduler tick uses Redis lock to deduplicate jobs per bucket
+    const scheduler = new RecommendationSchedulerService(recService, makeConfig());
+    const t = new Date('2026-12-20T04:00:00Z');
+    expect(await recService.triggerScheduledEvaluations(t)).toBe(1);
+    expect(await recService.triggerScheduledEvaluations(t)).toBe(0);
+    expect(queueAddMock).toHaveBeenCalledTimes(1);
+    expect(scheduler).toBeDefined();
+
+    // 2. Identical evidence on DISMISSED leaves status intact (only touches lastEvaluatedAt)
+    await recService.executeGenerationRunJob({
+      runId: 'run-1',
+      organizationId: ORG_ID,
+      triggerType: 'SCHEDULED',
+    });
+    expect(updateCalls.every((c) => c.data.status === undefined)).toBe(true);
+    expect(createCalls).toHaveLength(0);
+    // Expiry query restricts auto-expiry strictly to OPEN unreviewed items
+    expect(expireFindCalls[0]).toEqual({ organizationId: ORG_ID, status: 'OPEN' });
+
+    // 3. Materially changed evidence retires old fingerprint and creates new OPEN follow-up
+    // while keeping prior DISMISSED row's status untouched
+    currentHash = 'hash-v2-material-change';
+    updateCalls.length = 0;
+    await recService.executeGenerationRunJob({
+      runId: 'run-2',
+      organizationId: ORG_ID,
+      triggerType: 'POST_ANOMALY',
+    });
+    expect(updateCalls[0]?.data.status).toBeUndefined();
+    expect(String(updateCalls[0]?.data.fingerprint)).toContain('::superseded:');
+    expect(createCalls).toHaveLength(1);
+    expect((createCalls[0] as Record<string, unknown>).status).toBe('OPEN');
+    expect((createCalls[0] as Record<string, unknown>).evidenceVersion).toBe(2);
   });
 });

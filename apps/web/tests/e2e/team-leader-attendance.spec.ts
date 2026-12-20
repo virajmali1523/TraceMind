@@ -217,7 +217,8 @@ test.describe('Phase 2C.3.5A Team Leader Web Attendance & Browser Geolocation', 
     await page.goto('/attendance', { waitUntil: 'networkidle' });
     await expect(page.getByTestId('attendance-role-filter')).toBeVisible();
 
-    await page.getByTestId('attendance-role-filter').selectOption('TEAM_LEADER');
+    await page.getByTestId('attendance-role-filter').click();
+    await page.getByRole('option', { name: 'Team Leaders', exact: true }).click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('table tbody tr').first()).toContainText('Team Leader');
     await expect(page.locator('table tbody')).not.toContainText('Field Agent');
@@ -226,7 +227,8 @@ test.describe('Phase 2C.3.5A Team Leader Web Attendance & Browser Geolocation', 
       fullPage: false,
     });
 
-    await page.getByTestId('attendance-role-filter').selectOption('FIELD_AGENT');
+    await page.getByTestId('attendance-role-filter').click();
+    await page.getByRole('option', { name: 'Field Agents', exact: true }).click();
     await page.waitForLoadState('networkidle');
     await expect(page.locator('table tbody tr').first()).toContainText('Field Agent');
     await expect(page.locator('table tbody')).not.toContainText('Team Leader');

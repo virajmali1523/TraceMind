@@ -1,798 +1,990 @@
 'use client';
 
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
   Eye,
-  FileText,
+  Filter,
+  Image as ImageIcon,
   MapPin,
+  RefreshCw,
   Search,
   ShieldAlert,
-  XCircle,
+  SlidersHorizontal,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   SystemRole,
   VisitStatus,
   VisitVerificationStatus,
 } from '@tracemind/shared-types';
-import { SiteMapPreview } from '@/components/maps/site-map-preview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
-import { Modal } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Skeleton } from '@/components/ui/skeleton';
-import { DetailDrawerSkeleton } from '@/components/ui/skeleton-presets';
-import { ErrorState } from '@/components/ui/states';
-import { useToast } from '@/components/ui/toast';
+import { Select, type SelectOption } from '@/components/ui/select';
+import { VisitsPageSkeleton } from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState, InlineErrorBanner } from '@/components/ui/states';
+import { StatusBadge } from '@/components/ui/status-badge';
+import { KpiStatCard } from '@/features/analytics/kpi-stat-card';
+import { VisitDetailDrawer } from '@/features/visits/visit-detail-drawer';
+import { VisitEntityPicker, type EntityPickerOption } from '@/features/visits/visit-entity-picker';
+import {
+  type VisitDatePreset,
+  evaluateVisitGeofence,
+  formatVisitDate,
+  formatVisitDuration,
+  formatVisitLifecycleLabel,
+  formatVisitTime,
+  formatVisitVerificationLabel,
+  getCustomerLocationText,
+  isIncompleteCheckOut,
+  resolveVisitDatePresetRange,
+  validateCustomDateRange,
+} from '@/features/visits/visit-helpers';
+import { getInitials } from '@/features/platform/platform-helpers';
 import { ApiClientError } from '@/lib/api-client';
 import { useAuth } from '@/providers/auth-provider';
-import { operationsService, type VisitRecord } from '@/services/operations.service';
+import { analyticsService } from '@/services/analytics.service';
+import { type VisitRecord, operationsService } from '@/services/operations.service';
+import VisitsLoading from './loading';
 
-const VISIT_STATUS_BADGE: Record<VisitStatus, 'outline' | 'secondary' | 'success' | 'warning' | 'danger'> = {
-  [VisitStatus.SCHEDULED]: 'outline',
-  [VisitStatus.CHECKED_IN]: 'warning',
-  [VisitStatus.CHECKED_OUT]: 'success',
-  [VisitStatus.MISSED]: 'danger',
-  [VisitStatus.CANCELLED]: 'outline',
-};
+const PAGE_LIMIT = 20;
 
-const VERIFICATION_BADGE: Record<VisitVerificationStatus, 'warning' | 'success' | 'danger' | 'outline'> = {
-  [VisitVerificationStatus.PENDING]: 'warning',
-  [VisitVerificationStatus.VERIFIED]: 'success',
-  [VisitVerificationStatus.FLAGGED]: 'warning',
-  [VisitVerificationStatus.REJECTED]: 'danger',
-};
+const DATE_PRESET_OPTIONS: SelectOption[] = [
+  { value: '', label: 'All Dates' },
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'last_7_days', label: 'Last 7 Days' },
+  { value: 'last_30_days', label: 'Last 30 Days' },
+  { value: 'this_month', label: 'This Month' },
+  { value: 'last_month', label: 'Last Month' },
+  { value: 'custom', label: 'Custom Range' },
+];
 
-function formatVisitDuration(inIso?: string | null, outIso?: string | null): string {
-  if (!inIso || !outIso) return '—';
-  const mins = Math.max(
-    0,
-    Math.round((new Date(outIso).getTime() - new Date(inIso).getTime()) / 60000),
-  );
-  const hrs = Math.floor(mins / 60);
-  const rem = mins % 60;
-  return hrs > 0 ? `${hrs}h ${rem}m` : `${rem}m`;
-}
+const VISIT_STATUS_OPTIONS: SelectOption[] = [
+  { value: '', label: 'All Lifecycle States' },
+  { value: VisitStatus.SCHEDULED, label: 'Scheduled' },
+  { value: VisitStatus.CHECKED_IN, label: 'Checked In' },
+  { value: VisitStatus.CHECKED_OUT, label: 'Checked Out' },
+  { value: VisitStatus.MISSED, label: 'Missed' },
+  { value: VisitStatus.CANCELLED, label: 'Cancelled' },
+];
 
-function EvidencePreviewItem({
-  visitId,
-  evidenceId,
-  fileName,
-  mimeType,
-  fileSizeBytes,
-  caption,
-}: {
-  visitId: string;
-  evidenceId: string;
-  fileName: string;
-  mimeType: string;
-  fileSizeBytes: number;
-  caption?: string | null;
-}) {
-  const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
-  const [error, setError] = React.useState(false);
+const VERIFICATION_OPTIONS: SelectOption[] = [
+  { value: '', label: 'All Verification States' },
+  { value: VisitVerificationStatus.PENDING, label: 'Pending Review' },
+  { value: VisitVerificationStatus.VERIFIED, label: 'Verified' },
+  { value: VisitVerificationStatus.FLAGGED, label: 'Flagged' },
+  { value: VisitVerificationStatus.REJECTED, label: 'Rejected' },
+];
 
-  React.useEffect(() => {
-    let active = true;
-    let createdUrl: string | null = null;
-    operationsService
-      .fetchVisitEvidenceBlobUrl(visitId, evidenceId)
-      .then((url) => {
-        createdUrl = url;
-        if (active) {
-          setBlobUrl(url);
-        }
-      })
-      .catch(() => {
-        if (active) setError(true);
-      });
+const GEOFENCE_OPTIONS: SelectOption[] = [
+  { value: '', label: 'All Geofence States' },
+  { value: 'WITHIN', label: 'Within Geofence' },
+  { value: 'OUTSIDE', label: 'Outside Geofence' },
+  { value: 'NOT_EVALUATED', label: 'Not Evaluated / No Coords' },
+];
 
-    return () => {
-      active = false;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
-    };
-  }, [visitId, evidenceId]);
+type VisitSortValue =
+  | 'createdAt:desc'
+  | 'createdAt:asc'
+  | 'checkedInAt:desc'
+  | 'checkedInAt:asc'
+  | 'checkedOutAt:desc';
 
-  const isImage = mimeType.startsWith('image/');
+const SORT_OPTIONS: SelectOption[] = [
+  { value: 'createdAt:desc', label: 'Recorded: Newest First' },
+  { value: 'createdAt:asc', label: 'Recorded: Oldest First' },
+  { value: 'checkedInAt:desc', label: 'Check-In: Latest First' },
+  { value: 'checkedInAt:asc', label: 'Check-In: Earliest First' },
+  { value: 'checkedOutAt:desc', label: 'Check-Out: Latest First' },
+];
 
-  return (
-    <div className="rounded-lg border border-border bg-surface p-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-semibold text-foreground">{fileName}</span>
-        <span className="shrink-0 text-[11px] text-muted">
-          {Math.round(fileSizeBytes / 1024)} KB
-        </span>
-      </div>
-      {caption ? <p className="mt-0.5 text-[11px] text-muted">{caption}</p> : null}
-      {error ? (
-        <p className="mt-2 text-[11px] text-danger">Unable to load evidence preview</p>
-      ) : blobUrl ? (
-        isImage ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={blobUrl}
-            alt={fileName}
-            className="mt-2 max-h-48 w-full rounded-md border border-border object-cover"
-          />
-        ) : (
-          <a
-            href={blobUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-2 inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            Open PDF Document
-          </a>
-        )
-      ) : (
-        <div role="status" aria-busy="true" aria-label="Loading evidence preview" className="mt-2">
-          <Skeleton className="h-40 w-full rounded-md" />
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default function VisitsPage() {
-  const { user } = useAuth();
-  const { notify } = useToast();
-  const queryClient = useQueryClient();
+function VisitsWorkspace() {
+  const { user, isLoading: authLoading } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
 
   const isSuperAdmin = user?.role === SystemRole.SUPER_ADMIN;
   const isOrgAdmin = user?.role === SystemRole.ORGANIZATION_ADMIN;
-  const canReview =
-    user?.role === SystemRole.ORGANIZATION_ADMIN || user?.role === SystemRole.TEAM_LEADER;
+  const isTeamLeader = user?.role === SystemRole.TEAM_LEADER;
+  const canLoad = Boolean(user && (isOrgAdmin || isTeamLeader));
+  const orgTimezone = user?.organization?.timezone || 'UTC';
 
-  const [page, setPage] = React.useState(1);
+  React.useEffect(() => {
+    if (!authLoading && isSuperAdmin) {
+      router.replace('/dashboard');
+    }
+  }, [authLoading, isSuperAdmin, router]);
+
+  const initialPreset = (searchParams.get('datePreset') as VisitDatePreset | null) ?? '';
+  const [datePreset, setDatePreset] = React.useState<VisitDatePreset>(initialPreset);
+  const [startDate, setStartDate] = React.useState(searchParams.get('startDate') ?? '');
+  const [endDate, setEndDate] = React.useState(searchParams.get('endDate') ?? '');
+  const [searchInput, setSearchInput] = React.useState('');
   const [search, setSearch] = React.useState('');
-  const [startDate, setStartDate] = React.useState('');
-  const [endDate, setEndDate] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<VisitStatus | ''>('');
-  const [verificationFilter, setVerificationFilter] = React.useState<VisitVerificationStatus | ''>('');
-  const [teamId, setTeamId] = React.useState('');
-  const [agentId, setAgentId] = React.useState('');
-  const [customerId, setCustomerId] = React.useState('');
-  const [orgId, setOrgId] = React.useState('');
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [reviewNotes, setReviewNotes] = React.useState('');
+  const [verificationFilter, setVerificationFilter] = React.useState<VisitVerificationStatus | ''>(
+    '',
+  );
+  const [geofenceFilter, setGeofenceFilter] = React.useState<
+    'WITHIN' | 'OUTSIDE' | 'NOT_EVALUATED' | ''
+  >('');
+  const [teamFilter, setTeamFilter] = React.useState('');
+  const [agentFilter, setAgentFilter] = React.useState('');
+  const [customerFilter, setCustomerFilter] = React.useState('');
+  const [incompleteOnly, setIncompleteOnly] = React.useState(false);
+  const [sortOption, setSortOption] = React.useState<VisitSortValue>('createdAt:desc');
+  const [page, setPage] = React.useState(1);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false);
+  const [selectedVisitId, setSelectedVisitId] = React.useState<string | null>(
+    searchParams.get('visitId'),
+  );
+
+  React.useEffect(() => {
+    const timer = setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const customRangeValidation = React.useMemo(
+    () => validateCustomDateRange(startDate, endDate),
+    [startDate, endDate],
+  );
+
+  const handlePresetChange = (nextPreset: VisitDatePreset) => {
+    setDatePreset(nextPreset);
+    setPage(1);
+    if (!nextPreset) {
+      setStartDate('');
+      setEndDate('');
+      return;
+    }
+    if (nextPreset === 'custom') {
+      if (!startDate || !endDate) {
+        const range = resolveVisitDatePresetRange('last_30_days', orgTimezone);
+        setStartDate(range.startDate);
+        setEndDate(range.endDate);
+      }
+      return;
+    }
+    const range = resolveVisitDatePresetRange(nextPreset, orgTimezone);
+    setStartDate(range.startDate);
+    setEndDate(range.endDate);
+  };
+
+  const [sortBy, sortOrder] = sortOption.split(':') as [
+    'createdAt' | 'checkedInAt' | 'checkedOutAt',
+    'asc' | 'desc',
+  ];
+
+  // Role-scoped Teams dropdown for Organization Admin only
+  const teamsQuery = useQuery({
+    queryKey: ['teams', 'visits-filter', user?.id, user?.organizationId],
+    queryFn: () => operationsService.getTeams(100),
+    enabled: canLoad && isOrgAdmin,
+  });
+
+  // Searchable Field Agents directory (OA + TL scoped by backend)
+  const agentsQuery = useQuery({
+    queryKey: ['users', 'visits-filter', user?.id, user?.organizationId],
+    queryFn: () =>
+      operationsService.getUsers({
+        page: 1,
+        limit: 100,
+        role: SystemRole.FIELD_AGENT,
+        sortOrder: 'asc',
+      }),
+    enabled: canLoad,
+  });
+
+  // Searchable Customers directory (role/tenant-scoped by backend)
+  const customersQuery = useQuery({
+    queryKey: ['customers', 'visits-filter', user?.id, user?.organizationId],
+    queryFn: () => operationsService.getCustomers({ page: 1, limit: 100 }),
+    enabled: canLoad,
+  });
+
+  // KPI metrics driven directly by backend Visit Analytics endpoint
+  const analyticsParams = React.useMemo(() => {
+    const preset: 'today' | 'yesterday' | 'last_7_days' | 'last_30_days' | 'this_month' | 'last_month' | 'custom' =
+      !datePreset
+        ? 'last_30_days'
+        : datePreset === 'custom' && (!customRangeValidation.valid || !startDate || !endDate)
+          ? 'last_30_days'
+          : datePreset;
+
+    return {
+      preset,
+      startDate: preset === 'custom' ? startDate : '',
+      endDate: preset === 'custom' ? endDate : '',
+      organizationId: '',
+      teamId: isOrgAdmin && teamFilter ? teamFilter : '',
+      employeeId: agentFilter,
+      customerId: customerFilter,
+    };
+  }, [
+    datePreset,
+    startDate,
+    endDate,
+    customRangeValidation.valid,
+    isOrgAdmin,
+    teamFilter,
+    agentFilter,
+    customerFilter,
+  ]);
+
+  const analyticsQuery = useQuery({
+    queryKey: [
+      'analytics-visits',
+      user?.id,
+      user?.organizationId,
+      analyticsParams.preset,
+      analyticsParams.startDate,
+      analyticsParams.endDate,
+      analyticsParams.teamId,
+      analyticsParams.employeeId,
+      analyticsParams.customerId,
+    ],
+    queryFn: () => analyticsService.getVisitAnalytics(analyticsParams),
+    enabled: canLoad,
+  });
 
   const visitsQuery = useQuery({
     queryKey: [
       'visits',
-      user?.role,
+      user?.id,
       user?.organizationId,
       page,
       search,
-      startDate,
-      endDate,
       statusFilter,
       verificationFilter,
-      teamId,
-      agentId,
-      customerId,
-      orgId,
+      geofenceFilter,
+      teamFilter,
+      agentFilter,
+      customerFilter,
+      startDate,
+      endDate,
+      incompleteOnly,
+      sortBy,
+      sortOrder,
     ],
     queryFn: () =>
       operationsService.getVisits({
         page,
-        limit: 20,
-        search: search.trim() || undefined,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        status: statusFilter,
-        verificationStatus: verificationFilter,
-        teamId: teamId || undefined,
-        agentId: agentId || undefined,
-        customerId: customerId || undefined,
-        organizationId: isSuperAdmin ? orgId || undefined : undefined,
+        limit: PAGE_LIMIT,
+        search: search || undefined,
+        status: statusFilter || undefined,
+        verificationStatus: verificationFilter || undefined,
+        geofenceStatus: geofenceFilter || undefined,
+        teamId: isOrgAdmin && teamFilter ? teamFilter : undefined,
+        agentId: agentFilter || undefined,
+        customerId: customerFilter || undefined,
+        startDate: customRangeValidation.valid && startDate ? startDate : undefined,
+        endDate: customRangeValidation.valid && endDate ? endDate : undefined,
+        incompleteOnly: incompleteOnly || undefined,
+        sortBy,
+        sortOrder,
       }),
-    enabled: Boolean(user),
+    enabled: canLoad && customRangeValidation.valid,
+    placeholderData: (prev) => prev,
   });
 
-  const teamsQuery = useQuery({
-    queryKey: ['visits-teams', user?.organizationId],
-    queryFn: () => operationsService.getTeams(50),
-    enabled: Boolean(user) && isOrgAdmin,
-  });
+  const teamOptions: SelectOption[] = React.useMemo(
+    () => [
+      { value: '', label: 'All Teams' },
+      ...(teamsQuery.data?.items ?? []).map((t) => ({
+        value: t.id,
+        label: t.name,
+      })),
+    ],
+    [teamsQuery.data?.items],
+  );
 
-  const employeesQuery = useQuery({
-    queryKey: ['visits-employees', user?.organizationId],
-    queryFn: () => operationsService.getUsers({ limit: 50, role: SystemRole.FIELD_AGENT }),
-    enabled: Boolean(user) && !isSuperAdmin,
-  });
+  const agentOptions: EntityPickerOption[] = React.useMemo(
+    () =>
+      (agentsQuery.data?.items ?? []).map((a) => ({
+        value: a.id,
+        label: `${a.firstName} ${a.lastName}`,
+        hint: [a.employeeCode, a.email].filter(Boolean).join(' · '),
+      })),
+    [agentsQuery.data?.items],
+  );
 
-  const customersQuery = useQuery({
-    queryKey: ['visits-customers', user?.organizationId],
-    queryFn: () => operationsService.getCustomers(),
-    enabled: Boolean(user) && !isSuperAdmin,
-  });
+  const customerOptions: EntityPickerOption[] = React.useMemo(
+    () =>
+      (customersQuery.data?.items ?? []).map((c) => ({
+        value: c.id,
+        label: c.name,
+        hint: [c.city, c.companyName].filter(Boolean).join(' · ') || null,
+      })),
+    [customersQuery.data?.items],
+  );
 
-  const orgsQuery = useQuery({
-    queryKey: ['visits-orgs'],
-    queryFn: () => operationsService.getPlatformOrganizations(),
-    enabled: isSuperAdmin,
-  });
+  const items = React.useMemo(
+    () => visitsQuery.data?.items ?? [],
+    [visitsQuery.data?.items],
+  );
+  const meta = visitsQuery.data?.meta;
 
-  const detailQuery = useQuery({
-    queryKey: ['visit-detail', selectedId],
-    queryFn: () => operationsService.getVisitDetail(selectedId!),
-    enabled: Boolean(selectedId),
-  });
+  const selectedSummaryRow = React.useMemo(
+    () => items.find((item) => item.id === selectedVisitId) ?? null,
+    [items, selectedVisitId],
+  );
 
-  const reviewMutation = useMutation({
-    mutationFn: (status:
-      | VisitVerificationStatus.VERIFIED
-      | VisitVerificationStatus.FLAGGED
-      | VisitVerificationStatus.REJECTED) =>
-      operationsService.reviewVisit(selectedId!, {
-        verificationStatus: status,
-        reviewNotes: reviewNotes.trim() || undefined,
-      }),
-    onSuccess: (updated) => {
-      notify({
-        tone: 'success',
-        title: `Visit marked ${updated.verificationStatus}`,
-        description: 'Verification decision has been recorded in the audit log.',
-      });
-      setReviewNotes('');
-      void queryClient.invalidateQueries({ queryKey: ['visits'] });
-      void queryClient.invalidateQueries({ queryKey: ['visit-detail', selectedId] });
-      void queryClient.invalidateQueries({ queryKey: ['analytics'] });
-    },
-    onError: (err) => {
-      notify({
-        tone: 'error',
-        title: 'Review failed',
-        description: err instanceof ApiClientError ? err.message : 'Unable to submit review',
-      });
-    },
-  });
+  const activeFilterCount =
+    (datePreset ? 1 : 0) +
+    (search ? 1 : 0) +
+    (statusFilter ? 1 : 0) +
+    (verificationFilter ? 1 : 0) +
+    (geofenceFilter ? 1 : 0) +
+    (isOrgAdmin && teamFilter ? 1 : 0) +
+    (agentFilter ? 1 : 0) +
+    (customerFilter ? 1 : 0) +
+    (incompleteOnly ? 1 : 0);
 
-  if (visitsQuery.isError) {
-    const message =
-      visitsQuery.error instanceof ApiClientError
-        ? visitsQuery.error.message
-        : 'Unable to load customer visits.';
-    return <ErrorState description={message} onRetry={() => void visitsQuery.refetch()} />;
+  const resetAllFilters = () => {
+    setDatePreset('');
+    setStartDate('');
+    setEndDate('');
+    setSearchInput('');
+    setSearch('');
+    setStatusFilter('');
+    setVerificationFilter('');
+    setGeofenceFilter('');
+    setTeamFilter('');
+    setAgentFilter('');
+    setCustomerFilter('');
+    setIncompleteOnly(false);
+    setSortOption('createdAt:desc');
+    setPage(1);
+  };
+
+  if (authLoading || isSuperAdmin) {
+    return <VisitsLoading />;
   }
 
-  const visits = visitsQuery.data?.items ?? [];
-  const meta = visitsQuery.data?.meta;
+  if (!canLoad) {
+    return (
+      <ErrorState
+        title="Visits workspace unavailable"
+        description="Customer visits monitoring is restricted to Organization Administrators and Team Leaders."
+      />
+    );
+  }
 
   const columns: DataTableColumn<VisitRecord>[] = [
     {
-      key: 'customer',
-      header: 'Customer / Site',
-      render: (row) => (
-        <div>
-          <p className="font-semibold text-foreground">{row.customer.name}</p>
-          <p className="text-xs text-muted">
-            {row.customer.city || row.customer.addressLine1 || 'Site location'}
-          </p>
-          {isSuperAdmin && row.organization ? (
-            <p className="text-[11px] text-secondary">{row.organization.name}</p>
+      key: 'customerAndAgent',
+      header: 'Customer & Employee',
+      render: (visit) => {
+        const teamName = visit.agent.teamMemberships?.[0]?.team?.name;
+        return (
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-tint text-xs font-semibold text-primary">
+              {getInitials([visit.agent.firstName, visit.agent.lastName])}
+            </div>
+            <div className="min-w-0">
+              <p className="truncate font-medium text-foreground">{visit.customer.name}</p>
+              <p className="truncate text-xs text-secondary">
+                {visit.agent.firstName} {visit.agent.lastName}
+                {teamName ? ` · ${teamName}` : ''}
+              </p>
+              <p className="truncate text-[11px] text-muted">
+                {getCustomerLocationText(visit.customer)}
+              </p>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'lifecycle',
+      header: 'Visit Lifecycle',
+      render: (visit) => (
+        <div className="space-y-1">
+          <StatusBadge
+            status={visit.status}
+            label={formatVisitLifecycleLabel(visit.status)}
+          />
+          {isIncompleteCheckOut(visit) ? (
+            <div>
+              <StatusBadge status="INCOMPLETE" label="Missing Check-Out" />
+            </div>
           ) : null}
         </div>
       ),
     },
     {
-      key: 'employee',
-      header: 'Employee & Team',
-      render: (row) => {
-        const team = row.agent.teamMemberships?.[0]?.team;
+      key: 'timing',
+      header: 'Timing & Duration',
+      render: (visit) => {
+        const tz = visit.organization?.timezone || orgTimezone;
         return (
-          <div>
-            <p className="text-xs font-medium text-foreground">
-              {row.agent.firstName} {row.agent.lastName}
+          <div className="space-y-0.5 text-xs">
+            <p className="font-medium text-foreground">
+              {formatVisitDate(visit.checkedInAt || visit.scheduledAt || visit.createdAt, tz)}
             </p>
-            <p className="text-[11px] text-muted">{team ? team.name : 'Unassigned Team'}</p>
+            <p className="tabular-nums text-muted">
+              {visit.checkedInAt ? formatVisitTime(visit.checkedInAt, tz) : '—'}
+              {' → '}
+              {visit.checkedOutAt ? formatVisitTime(visit.checkedOutAt, tz) : '—'}
+            </p>
+            <p className="font-medium tabular-nums text-secondary">
+              {formatVisitDuration(visit)}
+            </p>
           </div>
         );
       },
-    },
-    {
-      key: 'timing',
-      header: 'Check-In / Out & Duration',
-      render: (row) => (
-        <div className="text-xs">
-          <p className="font-medium text-foreground">
-            In: {row.checkedInAt ? new Date(row.checkedInAt).toLocaleString() : '—'}
-          </p>
-          <p className="text-[11px] text-muted">
-            Out: {row.checkedOutAt ? new Date(row.checkedOutAt).toLocaleTimeString() : '—'} •{' '}
-            {formatVisitDuration(row.checkedInAt, row.checkedOutAt)}
-          </p>
-        </div>
-      ),
     },
     {
       key: 'geofence',
       header: 'Geofence',
-      render: (row) => {
-        const hasLocation =
-          row.checkInLat !== null &&
-          row.checkInLat !== undefined &&
-          row.checkInLng !== null &&
-          row.checkInLng !== undefined;
+      render: (visit) => {
+        const geo = evaluateVisitGeofence(visit);
         return (
-          <div>
-            <Badge variant={row.isWithinGeofence ? 'success' : hasLocation ? 'warning' : 'secondary'}>
-              {row.isWithinGeofence
-                ? 'Within Geofence'
-                : hasLocation
-                  ? 'Outside / Unverified'
-                  : 'Not Evaluated'}
-            </Badge>
-            {row.distanceFromSiteM !== null && row.distanceFromSiteM !== undefined ? (
-              <p className="mt-0.5 text-[11px] text-muted">
-                {Math.round(row.distanceFromSiteM)}m from site
-              </p>
-            ) : null}
+          <div className="space-y-1">
+            <Badge variant={geo.badgeVariant}>{geo.label}</Badge>
+            <p className="max-w-[180px] truncate text-[11px] text-muted" title={geo.detail}>
+              {geo.detail}
+            </p>
           </div>
         );
       },
     },
     {
-      key: 'status',
-      header: 'Status & Review',
-      render: (row) => (
-        <div className="flex flex-wrap gap-1">
-          <Badge variant={VISIT_STATUS_BADGE[row.status]}>{row.status}</Badge>
-          <Badge variant={VERIFICATION_BADGE[row.verificationStatus]}>
-            {row.verificationStatus}
+      key: 'evidence',
+      header: 'Evidence',
+      render: (visit) => {
+        const count = visit._count?.evidences ?? visit.evidences?.length ?? 0;
+        return count > 0 ? (
+          <Badge variant="outline" className="gap-1 tabular-nums">
+            <ImageIcon className="h-3 w-3 text-primary" aria-hidden="true" />
+            {count} {count === 1 ? 'file' : 'files'}
           </Badge>
+        ) : (
+          <span className="text-xs text-muted">None</span>
+        );
+      },
+    },
+    {
+      key: 'verification',
+      header: 'Verification',
+      render: (visit) => (
+        <div className="space-y-1">
+          <StatusBadge
+            status={visit.verificationStatus}
+            label={formatVisitVerificationLabel(visit.verificationStatus)}
+          />
+          {visit.verifiedBy ? (
+            <p className="truncate text-[11px] text-muted">
+              By {visit.verifiedBy.firstName} {visit.verifiedBy.lastName}
+            </p>
+          ) : null}
         </div>
       ),
     },
     {
       key: 'actions',
-      header: 'Inspect',
-      render: (row) => (
+      header: 'Actions',
+      className: 'text-right',
+      render: (visit) => (
         <Button
+          type="button"
           size="sm"
           variant="outline"
-          onClick={() => {
-            setReviewNotes('');
-            setSelectedId(row.id);
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedVisitId(visit.id);
           }}
         >
-          <Eye className="h-3.5 w-3.5" />
-          Review ({row._count?.evidences ?? 0})
+          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+          Details
         </Button>
       ),
     },
   ];
 
-  const activeDetail = detailQuery.data;
-  const canSubmitReview =
-    canReview &&
-    activeDetail &&
-    (activeDetail.status === VisitStatus.CHECKED_IN ||
-      activeDetail.status === VisitStatus.CHECKED_OUT);
+  const kpiMetrics = analyticsQuery.data?.metrics;
+  const kpiPeriodLabel = analyticsQuery.data?.period
+    ? `${analyticsQuery.data.period.startDate} → ${analyticsQuery.data.period.endDate}`
+    : 'Last 30 days';
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-primary">
-            Visit Management & Verification
-          </h1>
-          <p className="mt-1 text-sm text-muted">
-            {isSuperAdmin
-              ? 'Platform-level customer visit visibility across client organizations.'
-              : user?.role === SystemRole.TEAM_LEADER
-                ? 'Inspect check-in coordinates, geofence compliance, and evidence for your team.'
-                : 'Review field visits, verify geofence tolerances, inspect evidence, and audit approvals.'}
-          </p>
-        </div>
-        {(search ||
-          startDate ||
-          endDate ||
-          statusFilter ||
-          verificationFilter ||
-          teamId ||
-          agentId ||
-          customerId ||
-          orgId) ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              setPage(1);
-              setSearch('');
-              setStartDate('');
-              setEndDate('');
-              setStatusFilter('');
-              setVerificationFilter('');
-              setTeamId('');
-              setAgentId('');
-              setCustomerId('');
-              setOrgId('');
-            }}
-          >
-            Reset Filters
-          </Button>
-        ) : null}
-      </div>
-
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+  const filterControls = (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+      <div className="space-y-1 sm:col-span-2 lg:col-span-2">
+        <Label htmlFor="visits-search" className="text-xs text-muted">
+          Search Visits
+        </Label>
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" />
+          <Search
+            className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted"
+            aria-hidden="true"
+          />
           <Input
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            aria-label="Search visits by customer or employee"
-            placeholder="Search customer or employee..."
+            id="visits-search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Customer, employee name, or email..."
             className="pl-9"
           />
         </div>
-        <Input
-          type="date"
-          aria-label="Start date"
-          value={startDate}
-          onChange={(e) => {
-            setPage(1);
-            setStartDate(e.target.value);
-          }}
-        />
-        <Input
-          type="date"
-          aria-label="End date"
-          value={endDate}
-          onChange={(e) => {
-            setPage(1);
-            setEndDate(e.target.value);
-          }}
-        />
-        <select
-          value={verificationFilter}
-          onChange={(e) => {
-            setPage(1);
-            setVerificationFilter(e.target.value as VisitVerificationStatus | '');
-          }}
-          className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-          aria-label="Filter by verification status"
-        >
-          <option value="">All Verification States</option>
-          {Object.values(VisitVerificationStatus).map((v) => (
-            <option key={v} value={v}>
-              {v}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => {
-            setPage(1);
-            setStatusFilter(e.target.value as VisitStatus | '');
-          }}
-          className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-          aria-label="Filter by visit status"
-        >
-          <option value="">All Visit Statuses</option>
-          {Object.values(VisitStatus).map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-
-        {isSuperAdmin ? (
-          <select
-            value={orgId}
-            onChange={(e) => {
-              setPage(1);
-              setOrgId(e.target.value);
-            }}
-            className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-            aria-label="Filter by organization"
-          >
-            <option value="">All Organizations</option>
-            {(orgsQuery.data?.items ?? []).map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <>
-            {isOrgAdmin ? (
-              <select
-                value={teamId}
-                onChange={(e) => {
-                  setPage(1);
-                  setTeamId(e.target.value);
-                }}
-                className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-                aria-label="Filter by team"
-              >
-                <option value="">All Teams</option>
-                {(teamsQuery.data?.items ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            ) : null}
-            <select
-              value={agentId}
-              onChange={(e) => {
-                setPage(1);
-                setAgentId(e.target.value);
-              }}
-              className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-              aria-label="Filter by employee"
-            >
-              <option value="">All Employees</option>
-              {(employeesQuery.data?.items ?? []).map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.firstName} {emp.lastName}
-                </option>
-              ))}
-            </select>
-            <select
-              value={customerId}
-              onChange={(e) => {
-                setPage(1);
-                setCustomerId(e.target.value);
-              }}
-              className="h-10 rounded-lg border border-border-strong bg-surface px-3 text-sm"
-              aria-label="Filter by customer"
-            >
-              <option value="">All Customers</option>
-              {(customersQuery.data?.items ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
       </div>
 
-      <DataTable
-        columns={columns}
-        data={visits}
-        rowKey={(row) => row.id}
-        isLoading={visitsQuery.isLoading}
-        isFetching={visitsQuery.isFetching}
-        emptyTitle="No customer visits recorded"
-        emptyDescription="Visits appear automatically when field employees check in at customer sites from the mobile app."
-      />
+      <div className="space-y-1">
+        <Label htmlFor="visits-date-preset" className="text-xs text-muted">
+          Date Range ({orgTimezone})
+        </Label>
+        <Select
+          id="visits-date-preset"
+          aria-label={`Date Range (${orgTimezone})`}
+          options={DATE_PRESET_OPTIONS}
+          value={datePreset}
+          onChange={(val) => handlePresetChange(val as VisitDatePreset)}
+        />
+      </div>
 
-      {meta && meta.totalPages > 1 ? (
-        <div className="flex items-center justify-between border-t border-border pt-4 text-xs text-muted">
-          <span>
-            Page {meta.page} of {meta.totalPages} ({meta.total} total)
-          </span>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              Previous
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page >= meta.totalPages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-            </Button>
-          </div>
+      <div className="space-y-1">
+        <Label htmlFor="visits-lifecycle-filter" className="text-xs text-muted">
+          Visit Lifecycle
+        </Label>
+        <Select
+          id="visits-lifecycle-filter"
+          aria-label="Visit Lifecycle"
+          options={VISIT_STATUS_OPTIONS}
+          value={statusFilter}
+          onChange={(val) => {
+            setStatusFilter(val as VisitStatus | '');
+            setPage(1);
+          }}
+        />
+      </div>
+
+      <div className="space-y-1">
+        <Label htmlFor="visits-verification-filter" className="text-xs text-muted">
+          Verification Status
+        </Label>
+        <Select
+          id="visits-verification-filter"
+          aria-label="Verification Status"
+          options={VERIFICATION_OPTIONS}
+          value={verificationFilter}
+          onChange={(val) => {
+            setVerificationFilter(val as VisitVerificationStatus | '');
+            setPage(1);
+          }}
+        />
+      </div>
+
+      {isOrgAdmin ? (
+        <div className="space-y-1">
+          <Label htmlFor="visits-team-filter" className="text-xs text-muted">
+            Team
+          </Label>
+          <Select
+            id="visits-team-filter"
+            aria-label="Team"
+            options={teamOptions}
+            value={teamFilter}
+            onChange={(val) => {
+              setTeamFilter(val);
+              setAgentFilter('');
+              setPage(1);
+            }}
+          />
         </div>
       ) : null}
 
-      <Modal
-        open={Boolean(selectedId)}
-        onClose={() => setSelectedId(null)}
-        variant="drawer"
-        title={activeDetail?.customer.name ?? 'Visit Verification Details'}
-        description={
-          activeDetail
-            ? `${activeDetail.agent.firstName} ${activeDetail.agent.lastName} • ${activeDetail.customer.city || ''}`
-            : undefined
-        }
-      >
-        {detailQuery.isLoading ? (
-          <DetailDrawerSkeleton sections={3} showMap />
-        ) : activeDetail ? (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant={VISIT_STATUS_BADGE[activeDetail.status]}>
-                {activeDetail.status}
-              </Badge>
-              <Badge variant={VERIFICATION_BADGE[activeDetail.verificationStatus]}>
-                {activeDetail.verificationStatus}
-              </Badge>
-              <Badge
-                variant={
-                  activeDetail.isWithinGeofence
-                    ? 'success'
-                    : activeDetail.checkInLat !== null && activeDetail.checkInLat !== undefined
-                      ? 'warning'
-                      : 'secondary'
-                }
-              >
-                {activeDetail.isWithinGeofence
-                  ? 'Within Geofence'
-                  : activeDetail.checkInLat !== null && activeDetail.checkInLat !== undefined
-                    ? 'Outside Geofence'
-                    : 'Location Not Evaluated'}
-              </Badge>
-            </div>
+      <div className="space-y-1">
+        <Label htmlFor="visits-agent-filter" className="text-xs text-muted">
+          Field Employee
+        </Label>
+        <VisitEntityPicker
+          id="visits-agent-filter"
+          label="Field Employee"
+          placeholder="All Employees"
+          searchPlaceholder="Filter employees..."
+          options={agentOptions}
+          value={agentFilter}
+          onChange={(val) => {
+            setAgentFilter(val);
+            setPage(1);
+          }}
+          totalAvailable={agentsQuery.data?.meta?.total}
+          isLoading={agentsQuery.isLoading}
+        />
+      </div>
 
-            <div className="space-y-2 rounded-lg border border-border p-3 text-xs">
-              <p className="font-semibold uppercase tracking-wider text-muted">
-                Visit Telemetry & Geofence
-              </p>
-              <div className="flex justify-between">
-                <span className="text-muted">Check-In</span>
-                <span className="font-medium text-foreground">
-                  {activeDetail.checkedInAt
-                    ? new Date(activeDetail.checkedInAt).toLocaleString()
-                    : '—'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Check-Out</span>
-                <span className="font-medium text-foreground">
-                  {activeDetail.checkedOutAt
-                    ? new Date(activeDetail.checkedOutAt).toLocaleString()
-                    : '—'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Duration</span>
-                <span className="font-medium text-foreground">
-                  {formatVisitDuration(activeDetail.checkedInAt, activeDetail.checkedOutAt)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted">Distance from Site</span>
-                <span className="font-medium text-foreground">
-                  {activeDetail.distanceFromSiteM !== null &&
-                  activeDetail.distanceFromSiteM !== undefined
-                    ? `${Math.round(activeDetail.distanceFromSiteM)}m (Limit: ${activeDetail.customer.geofenceRadiusM}m)`
-                    : 'Site coordinates missing'}
-                </span>
-              </div>
-              {activeDetail.summary ? (
-                <div className="border-t border-border pt-2">
-                  <span className="text-muted">Field Summary: </span>
-                  <span className="text-foreground">{activeDetail.summary}</span>
-                </div>
-              ) : null}
-              {activeDetail.verifiedBy ? (
-                <div className="border-t border-border pt-2">
-                  <p className="text-muted">
-                    Reviewed by {activeDetail.verifiedBy.firstName}{' '}
-                    {activeDetail.verifiedBy.lastName}{' '}
-                    {activeDetail.verifiedAt
-                      ? `on ${new Date(activeDetail.verifiedAt).toLocaleString()}`
-                      : ''}
-                  </p>
-                  {activeDetail.reviewNotes ? (
-                    <p className="mt-0.5 text-foreground">Notes: {activeDetail.reviewNotes}</p>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
+      <div className="space-y-1">
+        <Label htmlFor="visits-customer-filter" className="text-xs text-muted">
+          Customer Site
+        </Label>
+        <VisitEntityPicker
+          id="visits-customer-filter"
+          label="Customer Site"
+          placeholder="All Customers"
+          searchPlaceholder="Filter customers..."
+          options={customerOptions}
+          value={customerFilter}
+          onChange={(val) => {
+            setCustomerFilter(val);
+            setPage(1);
+          }}
+          totalAvailable={customersQuery.data?.meta?.total}
+          isLoading={customersQuery.isLoading}
+        />
+      </div>
 
-            {activeDetail.checkInLat !== null &&
-            activeDetail.checkInLat !== undefined &&
-            activeDetail.checkInLng !== null &&
-            activeDetail.checkInLng !== undefined ? (
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                  Check-In Location
-                </p>
-                <SiteMapPreview
-                  latitude={activeDetail.checkInLat}
-                  longitude={activeDetail.checkInLng}
-                  label={`Check-in (${activeDetail.customer.name})`}
-                  geofenceRadiusM={activeDetail.customer.geofenceRadiusM}
-                />
-              </div>
-            ) : (
-              <div className="rounded-lg border border-dashed border-border p-3 text-xs text-muted">
-                <MapPin className="mb-1 h-4 w-4" />
-                No check-in coordinates recorded.
-              </div>
-            )}
+      <div className="space-y-1">
+        <Label htmlFor="visits-geofence-filter" className="text-xs text-muted">
+          Geofence Outcome
+        </Label>
+        <Select
+          id="visits-geofence-filter"
+          aria-label="Geofence Outcome"
+          options={GEOFENCE_OPTIONS}
+          value={geofenceFilter}
+          onChange={(val) => {
+            setGeofenceFilter(
+              val as 'WITHIN' | 'OUTSIDE' | 'NOT_EVALUATED' | '',
+            );
+            setPage(1);
+          }}
+        />
+      </div>
 
-            <div className="space-y-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Uploaded Evidence ({activeDetail.evidences?.length ?? 0})
-              </p>
-              {!activeDetail.evidences || activeDetail.evidences.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted">
-                  No evidence files uploaded for this visit.
-                </p>
-              ) : (
-                <div className="space-y-2.5">
-                  {activeDetail.evidences.map((ev) => (
-                    <EvidencePreviewItem
-                      key={ev.id}
-                      visitId={activeDetail.id}
-                      evidenceId={ev.id}
-                      fileName={ev.fileName}
-                      mimeType={ev.mimeType}
-                      fileSizeBytes={ev.fileSizeBytes}
-                      caption={ev.caption}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+      <div className="space-y-1">
+        <Label htmlFor="visits-sort-select" className="text-xs text-muted">
+          Sort Order
+        </Label>
+        <Select
+          id="visits-sort-select"
+          aria-label="Sort Order"
+          options={SORT_OPTIONS}
+          value={sortOption}
+          onChange={(val) => {
+            setSortOption(val as VisitSortValue);
+            setPage(1);
+          }}
+        />
+      </div>
+    </div>
+  );
 
-            {canSubmitReview ? (
-              <div className="space-y-3 rounded-xl border border-border bg-surface-subtle/50 p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-                  <ClipboardCheck className="h-4 w-4" />
-                  Supervisor Verification Review
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="reviewNotes">Review Notes (required for Flag / Reject)</Label>
-                  <Input
-                    id="reviewNotes"
-                    placeholder="Add verification remarks..."
-                    value={reviewNotes}
-                    onChange={(e) => setReviewNotes(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="success"
-                    isLoading={reviewMutation.isPending}
-                    onClick={() => reviewMutation.mutate(VisitVerificationStatus.VERIFIED)}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Verify
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    isLoading={reviewMutation.isPending}
-                    onClick={() => reviewMutation.mutate(VisitVerificationStatus.FLAGGED)}
-                  >
-                    <AlertTriangle className="h-3.5 w-3.5 text-warning" />
-                    Flag
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    isLoading={reviewMutation.isPending}
-                    onClick={() => reviewMutation.mutate(VisitVerificationStatus.REJECTED)}
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    Reject
-                  </Button>
-                </div>
-              </div>
-            ) : canReview ? (
-              <div className="flex items-center gap-2 rounded-lg border border-border p-3 text-xs text-muted">
-                <ShieldAlert className="h-4 w-4" />
-                Only CHECKED_IN or CHECKED_OUT visits can be verified, flagged, or rejected.
-              </div>
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">
+              Customer Visits & Evidence Verification
+            </h1>
+            <Badge variant="outline" className="gap-1 text-xs">
+              <Users className="h-3 w-3 text-primary" aria-hidden="true" />
+              {isTeamLeader ? 'Team Scope' : 'Organization Scope'}
+            </Badge>
+          </div>
+          <p className="mt-1 text-sm text-muted">
+            {isTeamLeader
+              ? 'Monitor customer visits, site check-ins, evidence attachments, and verify compliance for your assigned teams.'
+              : 'Review customer site visits, geofence evaluations, uploaded evidence, and compliance verifications across your organization.'}
+          </p>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void visitsQuery.refetch();
+            void analyticsQuery.refetch();
+          }}
+          isLoading={visitsQuery.isFetching}
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Refresh
+        </Button>
+      </div>
+
+      {/* Role-scoped KPI Summary Row */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiStatCard
+          label="Total Visits"
+          value={kpiMetrics?.totalVisits ?? null}
+          icon={ClipboardCheck}
+          periodLabel={kpiPeriodLabel}
+          hint={
+            kpiMetrics
+              ? `${kpiMetrics.completedVisits} completed · ${kpiMetrics.checkedInVisits} active`
+              : undefined
+          }
+          definition="Visits recorded in the selected analytics window within your authorized scope."
+          isLoading={analyticsQuery.isLoading}
+        />
+        <KpiStatCard
+          label="Verification Rate"
+          value={kpiMetrics?.visitVerificationRate ?? null}
+          suffix="%"
+          icon={CheckCircle2}
+          periodLabel={kpiPeriodLabel}
+          hint={
+            kpiMetrics
+              ? `${kpiMetrics.verifiedVisits} verified · ${kpiMetrics.pendingVerification} pending`
+              : undefined
+          }
+          definition="Share of completed/checked-in visits verified by an authorized manager."
+          isLoading={analyticsQuery.isLoading}
+        />
+        <KpiStatCard
+          label="Geofence Compliance"
+          value={kpiMetrics?.geofenceComplianceRate ?? null}
+          suffix="%"
+          icon={MapPin}
+          periodLabel={kpiPeriodLabel}
+          hint={
+            kpiMetrics
+              ? `${kpiMetrics.withinGeofenceCount} check-ins verified inside geofence`
+              : undefined
+          }
+          definition="Share of evaluated site check-ins recorded within the customer's configured geofence radius."
+          isLoading={analyticsQuery.isLoading}
+        />
+        <KpiStatCard
+          label="Flagged & Pending"
+          value={
+            kpiMetrics ? kpiMetrics.flaggedVisits + kpiMetrics.pendingVerification : null
+          }
+          icon={ShieldAlert}
+          periodLabel={kpiPeriodLabel}
+          hint={
+            kpiMetrics
+              ? `${kpiMetrics.flaggedVisits} flagged · ${kpiMetrics.rejectedVisits} rejected`
+              : undefined
+          }
+          definition="Visits awaiting review or flagged for management follow-up."
+          isLoading={analyticsQuery.isLoading}
+        />
+      </div>
+
+      {/* Filter Toolbar (Desktop inline + Mobile Collapsible UX-013) */}
+      <Card>
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 lg:hidden">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setMobileFiltersOpen((prev) => !prev)}
+              aria-expanded={mobileFiltersOpen}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              Filters {activeFilterCount > 0 ? `(${activeFilterCount})` : ''}
+            </Button>
+            {activeFilterCount > 0 ? (
+              <Button type="button" variant="ghost" size="sm" onClick={resetAllFilters}>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                Reset
+              </Button>
             ) : null}
           </div>
-        ) : null}
-      </Modal>
+
+          <div className={mobileFiltersOpen ? 'block' : 'hidden lg:block'}>
+            {filterControls}
+
+            {datePreset === 'custom' ? (
+              <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-2 lg:max-w-lg">
+                <div className="space-y-1">
+                  <Label htmlFor="visits-start-date" className="text-xs text-muted">
+                    From Date
+                  </Label>
+                  <Input
+                    id="visits-start-date"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      setPage(1);
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="visits-end-date" className="text-xs text-muted">
+                    To Date
+                  </Label>
+                  <Input
+                    id="visits-end-date"
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      setPage(1);
+                    }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {!customRangeValidation.valid ? (
+              <div className="mt-3">
+                <InlineErrorBanner message={customRangeValidation.message} />
+              </div>
+            ) : null}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={incompleteOnly ? 'primary' : 'outline'}
+                  onClick={() => {
+                    setIncompleteOnly((prev) => !prev);
+                    setPage(1);
+                  }}
+                >
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  Open Check-Ins Only
+                </Button>
+                {activeFilterCount > 0 ? (
+                  <Badge variant="neutral" className="gap-1 text-xs">
+                    <Filter className="h-3 w-3" aria-hidden="true" />
+                    {activeFilterCount} active {activeFilterCount === 1 ? 'filter' : 'filters'}
+                  </Badge>
+                ) : null}
+              </div>
+
+              {activeFilterCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={resetAllFilters}
+                  className="hidden lg:inline-flex"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Reset Filters
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Error State or Data Table */}
+      {visitsQuery.isError && items.length === 0 ? (
+        <ErrorState
+          title="Unable to load visits"
+          description={
+            visitsQuery.error instanceof ApiClientError
+              ? visitsQuery.error.message
+              : 'An error occurred while loading customer visits.'
+          }
+          onRetry={() => void visitsQuery.refetch()}
+        />
+      ) : (
+        <div className="space-y-3">
+          {visitsQuery.isError ? (
+            <InlineErrorBanner
+              message={
+                visitsQuery.error instanceof ApiClientError
+                  ? visitsQuery.error.message
+                  : 'Failed to refresh visits directory.'
+              }
+              onRetry={() => void visitsQuery.refetch()}
+            />
+          ) : null}
+
+          {!visitsQuery.isLoading && !visitsQuery.isFetching && items.length === 0 ? (
+            <EmptyState
+              title={
+                activeFilterCount > 0
+                  ? 'No matching visits'
+                  : 'No customer visits recorded'
+              }
+              description={
+                activeFilterCount > 0
+                  ? 'Adjust your date range, employee, customer, or geofence filters to inspect matching visits.'
+                  : 'Field visits appear here once mobile field employees check in to customer sites.'
+              }
+              action={
+                activeFilterCount > 0 ? (
+                  <Button type="button" variant="outline" size="sm" onClick={resetAllFilters}>
+                    Reset Filters
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <DataTable
+              columns={columns}
+              data={items}
+              rowKey={(visit) => visit.id}
+              isLoading={visitsQuery.isLoading}
+              isFetching={visitsQuery.isFetching}
+              loadingLabel="Loading visits directory"
+              onRowClick={(visit) => setSelectedVisitId(visit.id)}
+              emptyTitle="No customer visits recorded"
+              emptyDescription="Field visits appear here once mobile field employees check in to customer sites."
+            />
+          )}
+
+          {/* Server-Side Pagination Footer */}
+          {meta ? (
+            <div className="flex flex-col justify-between gap-2 border-t border-border pt-4 text-xs text-muted sm:flex-row sm:items-center">
+              <p className="tabular-nums">
+                Showing page {meta.page} of {meta.totalPages} ({meta.total.toLocaleString()}{' '}
+                {meta.total === 1 ? 'visit' : 'visits'})
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={meta.page <= 1 || visitsQuery.isFetching}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={meta.page >= meta.totalPages || visitsQuery.isFetching}
+                  onClick={() => setPage((p) => p + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {/* Lazy Visit Detail Drawer + Review Modal */}
+      <VisitDetailDrawer
+        visitId={selectedVisitId}
+        summaryRow={selectedSummaryRow}
+        canReview={isOrgAdmin || isTeamLeader}
+        onClose={() => setSelectedVisitId(null)}
+      />
     </div>
+  );
+}
+
+export default function VisitsPage() {
+  return (
+    <React.Suspense fallback={<VisitsPageSkeleton rows={8} />}>
+      <VisitsWorkspace />
+    </React.Suspense>
   );
 }

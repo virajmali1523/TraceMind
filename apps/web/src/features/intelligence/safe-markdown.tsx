@@ -1,21 +1,7 @@
 'use client';
 
 import * as React from 'react';
-
-function sanitizeHref(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('/')) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
+import { sanitizeMarkdownHref } from './ask-tracemind-helpers';
 
 function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
@@ -56,7 +42,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
     } else if (token.startsWith('[')) {
       const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
       if (linkMatch) {
-        const safeUrl = sanitizeHref(linkMatch[2]!);
+        const safeUrl = sanitizeMarkdownHref(linkMatch[2]!);
         if (safeUrl) {
           tokens.push(
             <a
@@ -64,7 +50,7 @@ function renderInline(text: string, keyPrefix: string): React.ReactNode[] {
               href={safeUrl}
               target={safeUrl.startsWith('/') ? undefined : '_blank'}
               rel={safeUrl.startsWith('/') ? undefined : 'noopener noreferrer nofollow'}
-              className="font-medium text-primary underline underline-offset-2 hover:text-primary-hover"
+              className="font-medium text-primary underline underline-offset-2 hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {linkMatch[1]}
             </a>,
@@ -100,6 +86,12 @@ export function SafeMarkdown({ content }: { content: string }) {
       continue;
     }
 
+    if (/^-{3,}$/.test(trimmed)) {
+      blocks.push(<hr key={`hr-${i}`} className="my-3 border-border" />);
+      i += 1;
+      continue;
+    }
+
     // Fenced code blocks
     if (trimmed.startsWith('```')) {
       const codeLines: string[] = [];
@@ -112,7 +104,7 @@ export function SafeMarkdown({ content }: { content: string }) {
       blocks.push(
         <pre
           key={`code-${i}`}
-          className="overflow-x-auto rounded-lg border border-border bg-surface-subtle p-3 font-mono text-xs text-foreground"
+          className="max-w-full overflow-x-auto rounded-lg border border-border bg-surface-subtle p-3 font-mono text-xs leading-relaxed text-foreground"
         >
           <code>{codeLines.join('\n')}</code>
         </pre>,
@@ -121,7 +113,12 @@ export function SafeMarkdown({ content }: { content: string }) {
     }
 
     // Markdown table
-    if (trimmed.startsWith('|') && i + 1 < lines.length && lines[i + 1]!.includes('|') && lines[i + 1]!.includes('-')) {
+    if (
+      trimmed.startsWith('|') &&
+      i + 1 < lines.length &&
+      lines[i + 1]!.includes('|') &&
+      lines[i + 1]!.includes('-')
+    ) {
       const headerCells = trimmed
         .split('|')
         .slice(1, -1)
@@ -139,12 +136,16 @@ export function SafeMarkdown({ content }: { content: string }) {
         i += 1;
       }
       blocks.push(
-        <div key={`tbl-${i}`} className="overflow-x-auto rounded-lg border border-border">
+        <div key={`tbl-${i}`} className="max-w-full overflow-x-auto rounded-lg border border-border">
           <table className="w-full border-collapse text-left text-xs">
             <thead className="bg-surface-subtle text-muted">
               <tr>
                 {headerCells.map((cell, idx) => (
-                  <th key={idx} className="border-b border-border px-3 py-2 font-semibold">
+                  <th
+                    key={idx}
+                    scope="col"
+                    className="whitespace-nowrap border-b border-border px-3 py-2 font-semibold"
+                  >
                     {renderInline(cell, `th-${i}-${idx}`)}
                   </th>
                 ))}
@@ -154,7 +155,7 @@ export function SafeMarkdown({ content }: { content: string }) {
               {bodyRows.map((row, rIdx) => (
                 <tr key={rIdx}>
                   {row.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-3 py-2 text-foreground">
+                    <td key={cIdx} className="px-3 py-2 tabular-nums text-foreground">
                       {renderInline(cell, `td-${i}-${rIdx}-${cIdx}`)}
                     </td>
                   ))}
@@ -163,6 +164,26 @@ export function SafeMarkdown({ content }: { content: string }) {
             </tbody>
           </table>
         </div>,
+      );
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i]!.trim().startsWith('>')) {
+        quoteLines.push(lines[i]!.trim().replace(/^>\s?/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <blockquote
+          key={`bq-${i}`}
+          className="border-l-2 border-primary/50 bg-primary-tint/20 py-1.5 pl-3 pr-2 text-sm leading-relaxed text-foreground"
+        >
+          {quoteLines.map((qLine, qIdx) => (
+            <p key={qIdx}>{renderInline(qLine, `bq-${i}-${qIdx}`)}</p>
+          ))}
+        </blockquote>,
       );
       continue;
     }
@@ -195,7 +216,7 @@ export function SafeMarkdown({ content }: { content: string }) {
         i += 1;
       }
       blocks.push(
-        <ul key={`ul-${i}`} className="list-disc space-y-1 pl-5 text-sm text-foreground">
+        <ul key={`ul-${i}`} className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-foreground">
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item, `li-${i}-${idx}`)}</li>
           ))}
@@ -212,7 +233,7 @@ export function SafeMarkdown({ content }: { content: string }) {
         i += 1;
       }
       blocks.push(
-        <ol key={`ol-${i}`} className="list-decimal space-y-1 pl-5 text-sm text-foreground">
+        <ol key={`ol-${i}`} className="list-decimal space-y-1 pl-5 text-sm leading-relaxed text-foreground">
           {items.map((item, idx) => (
             <li key={idx}>{renderInline(item, `oli-${i}-${idx}`)}</li>
           ))}
@@ -222,22 +243,13 @@ export function SafeMarkdown({ content }: { content: string }) {
     }
 
     // Paragraph
-    const paraLines: string[] = [trimmed];
-    i += 1;
-    while (
-      i < lines.length &&
-      lines[i]!.trim() !== '' &&
-      !/^(#{1,4}\s+|[-*]\s+|\d+\.\s+|```|\|)/.test(lines[i]!.trim())
-    ) {
-      paraLines.push(lines[i]!.trim());
-      i += 1;
-    }
     blocks.push(
-      <p key={`p-${i}`} className="text-sm leading-relaxed text-foreground">
-        {renderInline(paraLines.join(' '), `p-${i}`)}
+      <p key={`p-${i}`} className="text-sm leading-relaxed text-foreground break-words">
+        {renderInline(trimmed, `p-${i}`)}
       </p>,
     );
+    i += 1;
   }
 
-  return <div className="space-y-2.5">{blocks}</div>;
+  return <div className="min-w-0 space-y-2.5">{blocks}</div>;
 }

@@ -68,6 +68,7 @@ function addDaysToKey(dateKey: string, deltaDays: number): string {
 }
 
 function getTimezoneOffsetMs(utcDate: Date, timeZone: string): number {
+  const wholeSecUtc = new Date(Math.floor(utcDate.getTime() / 1000) * 1000);
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -77,7 +78,7 @@ function getTimezoneOffsetMs(utcDate: Date, timeZone: string): number {
     minute: '2-digit',
     second: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(utcDate);
+  }).formatToParts(wholeSecUtc);
 
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
   const asUtc = Date.UTC(
@@ -88,10 +89,10 @@ function getTimezoneOffsetMs(utcDate: Date, timeZone: string): number {
     get('minute'),
     get('second'),
   );
-  return asUtc - utcDate.getTime();
+  return asUtc - wholeSecUtc.getTime();
 }
 
-function localBoundaryToUtc(dateKey: string, timeZone: string, endOfDay: boolean): Date {
+export function localBoundaryToUtc(dateKey: string, timeZone: string, endOfDay: boolean): Date {
   const [y, m, d] = dateKey.split('-').map(Number);
   const h = endOfDay ? 23 : 0;
   const min = endOfDay ? 59 : 0;

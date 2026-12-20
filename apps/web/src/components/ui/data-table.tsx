@@ -32,6 +32,7 @@ export function DataTable<T>({
   isLoading = false,
   isFetching = false,
   loadingRows = 6,
+  loadingLabel,
   emptyTitle = 'No records found',
   emptyDescription = 'Records created or synced for your organization will appear here.',
   onRowClick,
@@ -43,6 +44,7 @@ export function DataTable<T>({
   isLoading?: boolean;
   isFetching?: boolean;
   loadingRows?: number;
+  loadingLabel?: string;
   emptyTitle?: string;
   emptyDescription?: string;
   onRowClick?: (row: T) => void;
@@ -52,6 +54,7 @@ export function DataTable<T>({
     return (
       <TableSkeleton
         rows={loadingRows}
+        label={loadingLabel}
         headers={columns.map((c) => c.header)}
         headerClasses={columns.map((c) => `${alignmentClass(c.align)} ${c.headerClassName ?? c.className ?? ''}`)}
       />
@@ -66,6 +69,7 @@ export function DataTable<T>({
     return (
       <TableSkeleton
         rows={loadingRows}
+        label={loadingLabel}
         headers={columns.map((c) => c.header)}
         headerClasses={columns.map((c) => `${alignmentClass(c.align)} ${c.headerClassName ?? c.className ?? ''}`)}
       />

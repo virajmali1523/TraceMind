@@ -936,10 +936,84 @@ export class AIRecommendationService {
       ));
 
     const evidenceChanged = row.evidenceHash !== candidate.evidenceHash;
-    const isClosedOrExpired =
-      row.status === 'IMPLEMENTED' || row.status === 'DISMISSED' || row.status === 'EXPIRED';
+    const isHumanClosed = row.status === 'IMPLEMENTED' || row.status === 'DISMISSED';
 
-    if (!evidenceChanged && !isClosedOrExpired) {
+    // Preserve finalized human decisions (IMPLEMENTED / DISMISSED) completely intact
+    if (isHumanClosed) {
+      if (!evidenceChanged) {
+        const touched = await withPrismaRls(this.prisma, workerScope, (db) =>
+          db.operationalRecommendation.update({
+            where: { id: row.id },
+            data: { lastEvaluatedAt: now },
+          }),
+        );
+        return {
+          id: touched.id,
+          title: touched.title,
+          priority: touched.priority,
+          teamId: touched.teamId,
+          organizationId: touched.organizationId,
+          evidenceVersion: touched.evidenceVersion,
+          shouldNotify: false,
+        };
+      }
+
+      // Materially changed evidence creates a fresh OPEN follow-up record while leaving
+      // the prior DISMISSED/IMPLEMENTED decision and its review history preserved untouched.
+      const nextVersion = row.evidenceVersion + 1;
+      const supersededKey = `${row.fingerprint.slice(0, 140)}::superseded:${row.id.slice(0, 8)}:v${row.evidenceVersion}`;
+      const followUpLimitations = [
+        ...candidate.limitations,
+        `Generated from materially updated evidence (v${nextVersion}); prior ${row.status} recommendation (${row.id}) remains preserved.`,
+      ];
+
+      const followUp = await withPrismaRls(this.prisma, workerScope, async (tx) => {
+        await tx.operationalRecommendation.update({
+          where: { id: row.id },
+          data: { fingerprint: supersededKey, lastEvaluatedAt: now },
+        });
+        return tx.operationalRecommendation.create({
+          data: {
+            organizationId: candidate.organizationId,
+            teamId: candidate.teamId,
+            employeeId: candidate.employeeId,
+            customerId: candidate.customerId,
+            sourceAnomalyId: candidate.sourceAnomalyId,
+            ruleCode: candidate.ruleCode,
+            ruleVersion: candidate.ruleVersion,
+            category: candidate.category,
+            priority: candidate.priority,
+            status: RecommendationStatus.OPEN,
+            title: candidate.title,
+            summary: candidate.summary,
+            suggestedActions: candidate.suggestedActions as Prisma.InputJsonValue,
+            evidence: candidate.evidence as Prisma.InputJsonValue,
+            evidenceVersion: nextVersion,
+            evidenceHash: candidate.evidenceHash,
+            limitations: followUpLimitations as Prisma.InputJsonValue,
+            reportingPeriodStart: candidate.reportingPeriodStart,
+            reportingPeriodEnd: candidate.reportingPeriodEnd,
+            fingerprint: candidate.fingerprint,
+            firstGeneratedAt: now,
+            lastEvaluatedAt: now,
+            expiresAt: candidate.expiresAt,
+          },
+        });
+      });
+
+      return {
+        id: followUp.id,
+        title: followUp.title,
+        priority: followUp.priority,
+        teamId: followUp.teamId,
+        organizationId: followUp.organizationId,
+        evidenceVersion: followUp.evidenceVersion,
+        shouldNotify: true,
+      };
+    }
+
+    const isExpired = row.status === 'EXPIRED';
+    if (!evidenceChanged && !isExpired) {
       const refreshed = await withPrismaRls(this.prisma, workerScope, (db) =>
         db.operationalRecommendation.update({
           where: { id: row.id },
@@ -958,7 +1032,7 @@ export class AIRecommendationService {
     }
 
     const nextEvidenceVersion = evidenceChanged ? row.evidenceVersion + 1 : row.evidenceVersion;
-    const shouldReopen = isClosedOrExpired && evidenceChanged;
+    const shouldReopenExpired = isExpired;
 
     const updated = await withPrismaRls(this.prisma, workerScope, async (tx) => {
       const saved = await tx.operationalRecommendation.update({
@@ -967,7 +1041,7 @@ export class AIRecommendationService {
           ruleVersion: candidate.ruleVersion,
           priority: candidate.priority,
           sourceAnomalyId: candidate.sourceAnomalyId,
-          ...(shouldReopen ? { status: RecommendationStatus.OPEN, implementedAt: null } : {}),
+          ...(shouldReopenExpired ? { status: RecommendationStatus.OPEN } : {}),
           title: candidate.title,
           summary: candidate.summary,
           suggestedActions: candidate.suggestedActions as Prisma.InputJsonValue,
@@ -985,14 +1059,14 @@ export class AIRecommendationService {
         },
       });
 
-      if (shouldReopen) {
+      if (shouldReopenExpired) {
         await tx.recommendationReviewEvent.create({
           data: {
             recommendationId: row.id,
             actorUserId: null,
             previousStatus: row.status,
             newStatus: RecommendationStatus.OPEN,
-            notes: `Updated operational evidence (v${nextEvidenceVersion}) triggered fresh advisory review.`,
+            notes: `Renewed operational evidence (v${nextEvidenceVersion}) reopened expired recommendation.`,
           },
         });
       }
@@ -1007,7 +1081,7 @@ export class AIRecommendationService {
       teamId: updated.teamId,
       organizationId: updated.organizationId,
       evidenceVersion: updated.evidenceVersion,
-      shouldNotify: shouldReopen,
+      shouldNotify: shouldReopenExpired,
     };
   }
 
@@ -1021,7 +1095,7 @@ export class AIRecommendationService {
       db.operationalRecommendation.findMany({
         where: {
           organizationId,
-          status: { in: ['OPEN', 'ACKNOWLEDGED', 'IN_PROGRESS'] },
+          status: RecommendationStatus.OPEN,
         },
         select: { id: true, fingerprint: true, status: true, expiresAt: true },
       }),

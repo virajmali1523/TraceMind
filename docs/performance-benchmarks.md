@@ -33,3 +33,21 @@ Executed on the local database under real connection pooling:
 | `POST /api/v1/intelligence/query` (mocked AI + real PG/RLS + tool) | 12 | 2 | 192.4 req/s | 7.5 ms | 25.3 ms | 25.3 ms | 0.00% |
 
 *Note*: Sending 12 simultaneous `POST /api/v1/intelligence/query` calls from a single user triggers the Redis distributed execution concurrency guard (max 2 concurrent active AI requests per user), returning HTTP 429 cleanly for excess requests as designed. Also fixed a `RedisService.getConnectedClient()` concurrent cold-start connection race (`connectPromise`), eliminating a prior 17.5% readiness error spike under 20-way startup bursts.
+
+## 5. Phase 2C.5 Performance Backlog
+
+- **Visits Directory & Search Latency Delta (Phase 2C.3.10)**:
+  - `GET /api/v1/visits?page=1&limit=20`: `7.6 ms` → `12.6 ms` (`+5.0 ms`)
+  - `GET /api/v1/visits?page=1&limit=20&search=Stamford`: `14.7 ms` → `16.7 ms` (`+2.0 ms`)
+  - `GET /api/v1/visits/:id`: `6.6 ms` → `7.6 ms` (`+1.0 ms`)
+  - *Root Cause*: Added per-request `organization.timezone` lookup in `VisitsService.findAll`, optional `auditLog.findMany` (`reviewHistory`) in `findOne`, and extended `Visit` search/filter clauses. Absolute latency stays `< 20 ms`; Phase 2C.5 hardening can evaluate caching/JWT-sourcing organization timezone and indexed trigram/GIN search optimization on `customers.name` + `users` if row counts scale further.
+- **Analytics Workspace Endpoint Latencies & Filter Picker Scaling (Phase 2C.3.11)**:
+  - Cold-boot production local run (`last_30_days`, `America/New_York`, Apex Realty): `/analytics/filters` `84.1 ms` (`5,878 B`), `/analytics/executive-overview` `95.5 ms` (`6,682 B`; `18.6 ms` team-scoped), `/analytics/attendance` `72.0 ms` (`6,772 B`), `/analytics/visits` `26.2 ms` (`5,642 B`), `/analytics/assignments` `29.5 ms` (`4,285 B`), `/analytics/workforce` `12.6 ms` (`4,052 B`), `/analytics/customers` `8.1 ms` (`10,809 B`), `/analytics/export` `9.3 ms` (`871 B`), `/analytics/platform` `8.4 ms` (`2,969 B`). Warmed runs stay `< 15 ms` for drilldown tabs.
+  - *Backlog Item*: `/analytics/filters` currently returns up to `250` employees and `250` customers in one payload (`VisitEntityPicker` shows a truncation banner when `>= 250`). In Phase 2C.5, consider adding server-backed async filter search queries for enterprise tenants with thousands of customers/agents.
+- **Ask TraceMind Workspace & Filter Context Latencies (Phase 2C.3.12)**:
+  - `GET /api/v1/analytics/filters?preset=last_30_days`: `60.9 ms` → `84.0 ms` (`5,878 B`; warms down to `15.2 ms` on repeated calls; carried into Phase 2C.5 alongside `VisitEntityPicker` async search backlog).
+- **Operational Briefings List Payload Optimization & Endpoint Latencies (Phase 2C.3.13)**:
+  - `GET /api/v1/intelligence/briefings?page=1&limit=15` (Apex OA, `5` briefings): `22.3 ms`, `67,149 B` → **`16.6 ms`, `7,355 B`** (**-89.0% payload**; `metricSnapshot` & `structuredContent` omitted in list items while retaining `executiveSummary` for dashboard cards).
+  - `GET /api/v1/intelligence/briefings?page=1&limit=15` (TL1, `1` briefing): `32.4 ms`, `11,043 B` → **`8.7 ms`, `1,598 B`** (**-85.5% payload**, **3.7x faster**).
+  - `GET /api/v1/intelligence/briefings/:id` (Full detail): `6.5 ms` → **`6.2 ms`, `13,485 B`** (retains full `metricSnapshot`, 31-day chronological `trends`, and `structuredContent`).
+  - `GET /api/v1/intelligence/briefing-schedules`: OA `4.9 ms` (`81 B`), TL1 `3.8 ms` (`82 B`).

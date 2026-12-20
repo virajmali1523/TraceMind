@@ -323,10 +323,22 @@ describe('Attendance & Visit Management Security (e2e)', () => {
       }),
       auditLog: {
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
-          const entry = { id: `audit-${auditLogs.length + 1}`, ...data };
+          const entry = {
+            id: `audit-${auditLogs.length + 1}`,
+            createdAt: new Date(),
+            actor: users.find((u) => u.id === data.actorId) ?? null,
+            ...data,
+          };
           auditLogs.push(entry);
           return entry;
         }),
+        findMany: jest.fn(async ({ where }: { where: { resourceId?: string; action?: { in?: string[] } } }) =>
+          auditLogs.filter(
+            (a) =>
+              (!where.resourceId || a.resourceId === where.resourceId) &&
+              (!where.action?.in || where.action.in.includes(a.action as string)),
+          ),
+        ),
       },
       activityEvent: { create: jest.fn().mockResolvedValue({ id: 'act-1' }) },
       notification: { create: jest.fn().mockResolvedValue({ id: 'notif-1' }) },
@@ -370,50 +382,58 @@ describe('Attendance & Visit Management Security (e2e)', () => {
           async ({
             where,
           }: {
-            where: {
-              organizationId?: string;
-              userId?: unknown;
-              user?: { role?: { systemRole?: SystemRole | { in: SystemRole[] } } };
-            };
-          }) =>
-            attendanceRecords.filter((r) => {
-              if (where.organizationId && r.organizationId !== where.organizationId) return false;
-              if (!matchesIdFilter(r.userId as string, where.userId)) return false;
-              const rf = where.user?.role?.systemRole;
-              if (rf) {
-                const uRole = (r.user as { role?: { systemRole?: SystemRole } })?.role?.systemRole;
-                if (typeof rf === 'string' && uRole !== rf) return false;
-                if (typeof rf === 'object' && 'in' in rf && (!uRole || !rf.in.includes(uRole))) {
-                  return false;
+              where: {
+                organizationId?: string;
+                userId?: unknown;
+                punchInAt?: unknown;
+                punchOutAt?: unknown;
+                user?: { role?: { systemRole?: SystemRole | { in: SystemRole[] } } };
+              };
+            }) =>
+              attendanceRecords.filter((r) => {
+                if (where.organizationId && r.organizationId !== where.organizationId) return false;
+                if (!matchesIdFilter(r.userId as string, where.userId)) return false;
+                if (where.punchInAt && r.punchInAt == null) return false;
+                if (where.punchOutAt === null && r.punchOutAt != null) return false;
+                const rf = where.user?.role?.systemRole;
+                if (rf) {
+                  const uRole = (r.user as { role?: { systemRole?: SystemRole } })?.role?.systemRole;
+                  if (typeof rf === 'string' && uRole !== rf) return false;
+                  if (typeof rf === 'object' && 'in' in rf && (!uRole || !rf.in.includes(uRole))) {
+                    return false;
+                  }
                 }
-              }
-              return true;
-            }),
-        ),
-        count: jest.fn(
-          async ({
-            where,
-          }: {
-            where: {
-              organizationId?: string;
-              userId?: unknown;
-              user?: { role?: { systemRole?: SystemRole | { in: SystemRole[] } } };
-            };
-          }) =>
-            attendanceRecords.filter((r) => {
-              if (where.organizationId && r.organizationId !== where.organizationId) return false;
-              if (!matchesIdFilter(r.userId as string, where.userId)) return false;
-              const rf = where.user?.role?.systemRole;
-              if (rf) {
-                const uRole = (r.user as { role?: { systemRole?: SystemRole } })?.role?.systemRole;
-                if (typeof rf === 'string' && uRole !== rf) return false;
-                if (typeof rf === 'object' && 'in' in rf && (!uRole || !rf.in.includes(uRole))) {
-                  return false;
+                return true;
+              }),
+          ),
+          count: jest.fn(
+            async ({
+              where,
+            }: {
+              where: {
+                organizationId?: string;
+                userId?: unknown;
+                punchInAt?: unknown;
+                punchOutAt?: unknown;
+                user?: { role?: { systemRole?: SystemRole | { in: SystemRole[] } } };
+              };
+            }) =>
+              attendanceRecords.filter((r) => {
+                if (where.organizationId && r.organizationId !== where.organizationId) return false;
+                if (!matchesIdFilter(r.userId as string, where.userId)) return false;
+                if (where.punchInAt && r.punchInAt == null) return false;
+                if (where.punchOutAt === null && r.punchOutAt != null) return false;
+                const rf = where.user?.role?.systemRole;
+                if (rf) {
+                  const uRole = (r.user as { role?: { systemRole?: SystemRole } })?.role?.systemRole;
+                  if (typeof rf === 'string' && uRole !== rf) return false;
+                  if (typeof rf === 'object' && 'in' in rf && (!uRole || !rf.in.includes(uRole))) {
+                    return false;
+                  }
                 }
-              }
-              return true;
-            }).length,
-        ),
+                return true;
+              }).length,
+          ),
         findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
           attendanceRecords.find(
             (r) =>
@@ -440,21 +460,63 @@ describe('Attendance & Visit Management Security (e2e)', () => {
           attendanceRecords[idx] = { ...attendanceRecords[idx]!, ...data };
           return attendanceRecords[idx];
         }),
+        updateMany: jest.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string; punchOutAt?: null };
+            data: Record<string, unknown>;
+          }) => {
+            const idx = attendanceRecords.findIndex(
+              (r) =>
+                r.id === where.id &&
+                (where.punchOutAt === undefined || r.punchOutAt == null),
+            );
+            if (idx === -1) return { count: 0 };
+            attendanceRecords[idx] = { ...attendanceRecords[idx]!, ...data };
+            return { count: 1 };
+          },
+        ),
       },
       visit: {
-        findMany: jest.fn(async ({ where }: { where: { organizationId?: string; agentId?: unknown } }) =>
-          visits.filter(
-            (v) =>
-              (!where.organizationId || v.organizationId === where.organizationId) &&
-              matchesIdFilter(v.agentId as string, where.agentId),
-          ),
+        findMany: jest.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              organizationId?: string;
+              agentId?: unknown;
+              status?: VisitStatus;
+              verificationStatus?: VisitVerificationStatus;
+            };
+          }) =>
+            visits.filter(
+              (v) =>
+                (!where.organizationId || v.organizationId === where.organizationId) &&
+                matchesIdFilter(v.agentId as string, where.agentId) &&
+                (!where.status || v.status === where.status) &&
+                (!where.verificationStatus || v.verificationStatus === where.verificationStatus),
+            ),
         ),
-        count: jest.fn(async ({ where }: { where: { organizationId?: string; agentId?: unknown } }) =>
-          visits.filter(
-            (v) =>
-              (!where.organizationId || v.organizationId === where.organizationId) &&
-              matchesIdFilter(v.agentId as string, where.agentId),
-          ).length,
+        count: jest.fn(
+          async ({
+            where,
+          }: {
+            where: {
+              organizationId?: string;
+              agentId?: unknown;
+              status?: VisitStatus;
+              verificationStatus?: VisitVerificationStatus;
+            };
+          }) =>
+            visits.filter(
+              (v) =>
+                (!where.organizationId || v.organizationId === where.organizationId) &&
+                matchesIdFilter(v.agentId as string, where.agentId) &&
+                (!where.status || v.status === where.status) &&
+                (!where.verificationStatus || v.verificationStatus === where.verificationStatus),
+            ).length,
         ),
         findFirst: jest.fn(async ({ where }: { where: { id: string; organizationId?: string } }) =>
           visits.find(
@@ -481,6 +543,35 @@ describe('Attendance & Visit Management Security (e2e)', () => {
           visits[idx] = { ...visits[idx]!, ...data };
           return visits[idx];
         }),
+        updateMany: jest.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: {
+              id: string;
+              organizationId?: string;
+              verificationStatus?: VisitVerificationStatus;
+            };
+            data: Record<string, unknown>;
+          }) => {
+            const idx = visits.findIndex(
+              (v) =>
+                v.id === where.id &&
+                (!where.organizationId || v.organizationId === where.organizationId) &&
+                (!where.verificationStatus || v.verificationStatus === where.verificationStatus),
+            );
+            if (idx === -1) return { count: 0 };
+            visits[idx] = {
+              ...visits[idx]!,
+              ...data,
+              verifiedBy: data.verifiedById
+                ? users.find((u) => u.id === data.verifiedById) ?? null
+                : visits[idx]!.verifiedBy,
+            };
+            return { count: 1 };
+          },
+        ),
       },
       visitEvidence: {
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -899,12 +990,30 @@ describe('Attendance & Visit Management Security (e2e)', () => {
 
     const evidenceId = uploadRes.body.data.id as string;
 
-    // TL1 can stream evidence file securely
+    // Cross-visit evidence substitution returns 404
+    await request(app!.getHttpServer())
+      .get(`/api/v1/visits/${IDS.visitEmp4}/evidences/${evidenceId}/file`)
+      .set('Authorization', `Bearer ${orgBToken}`)
+      .expect(404);
+
+    const orgAToken = await signToken(
+      IDS.orgAAdmin,
+      ORG_A_ID,
+      SystemRole.ORGANIZATION_ADMIN,
+      'demo.org@gmail.com',
+    );
+    await request(app!.getHttpServer())
+      .get(`/api/v1/visits/${IDS.visitEmp4}/evidences/${evidenceId}/file`)
+      .set('Authorization', `Bearer ${orgAToken}`)
+      .expect(404);
+
+    // TL1 can stream evidence file securely with no-store cache headers
     const fileRes = await request(app!.getHttpServer())
       .get(`/api/v1/visits/${visitId}/evidences/${evidenceId}/file`)
       .set('Authorization', `Bearer ${tl1Token}`)
       .expect(200);
     expect(fileRes.headers['content-type']).toContain('image/png');
+    expect(fileRes.headers['cache-control']).toContain('no-store');
 
     // Cross-org Admin cannot access evidence file
     await request(app!.getHttpServer())
@@ -941,13 +1050,14 @@ describe('Attendance & Visit Management Security (e2e)', () => {
       .send({ verificationStatus: VisitVerificationStatus.VERIFIED })
       .expect(403);
 
-    // TL1 verifies own team's visit and audit log is created
+    // TL1 verifies own team's visit with expectedVerificationStatus and audit log is created
     const reviewRes = await request(app!.getHttpServer())
       .patch(`/api/v1/visits/${visitId}/review`)
       .set('Authorization', `Bearer ${tl1Token}`)
       .send({
         verificationStatus: VisitVerificationStatus.VERIFIED,
         reviewNotes: 'Geofence and photo evidence confirmed.',
+        expectedVerificationStatus: VisitVerificationStatus.PENDING,
       })
       .expect(200);
 
@@ -955,5 +1065,40 @@ describe('Attendance & Visit Management Security (e2e)', () => {
     expect(auditLogs.some((a) => a.action === 'visit.verified' && a.resourceId === visitId)).toBe(
       true,
     );
+
+    // Stale expectedVerificationStatus returns 409 Conflict
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${visitId}/review`)
+      .set('Authorization', `Bearer ${orgAToken}`)
+      .send({
+        verificationStatus: VisitVerificationStatus.FLAGGED,
+        reviewNotes: 'Stale conflict test.',
+        expectedVerificationStatus: VisitVerificationStatus.PENDING,
+      })
+      .expect(409);
+
+    // Identical status and notes re-submission returns 409 Conflict
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/visits/${visitId}/review`)
+      .set('Authorization', `Bearer ${orgAToken}`)
+      .send({
+        verificationStatus: VisitVerificationStatus.VERIFIED,
+        reviewNotes: 'Geofence and photo evidence confirmed.',
+      })
+      .expect(409);
+
+    // Detail response includes audit-derived reviewHistory
+    const detailRes = await request(app!.getHttpServer())
+      .get(`/api/v1/visits/${visitId}`)
+      .set('Authorization', `Bearer ${tl1Token}`)
+      .expect(200);
+    expect(Array.isArray(detailRes.body.data.reviewHistory)).toBe(true);
+    expect(detailRes.body.data.reviewHistory.length).toBeGreaterThan(0);
+
+    // Invalid date range startDate > endDate rejected with 400
+    await request(app!.getHttpServer())
+      .get('/api/v1/visits?startDate=2026-12-20&endDate=2026-12-10')
+      .set('Authorization', `Bearer ${orgAToken}`)
+      .expect(400);
   });
 });

@@ -190,11 +190,16 @@ export class AttendanceService {
     }
 
     const dateFilter: Prisma.DateTimeFilter = {};
-    if (query.startDate) {
-      dateFilter.gte = this.toDateOnly(new Date(query.startDate));
+    const startDateOnly = query.startDate ? this.parseDateOnlyInput(query.startDate) : undefined;
+    const endDateOnly = query.endDate ? this.parseDateOnlyInput(query.endDate) : undefined;
+    if (startDateOnly && endDateOnly && startDateOnly.getTime() > endDateOnly.getTime()) {
+      throw new BadRequestException('startDate must not be later than endDate');
     }
-    if (query.endDate) {
-      dateFilter.lte = this.toDateOnly(new Date(query.endDate));
+    if (startDateOnly) {
+      dateFilter.gte = startDateOnly;
+    }
+    if (endDateOnly) {
+      dateFilter.lte = endDateOnly;
     }
 
     const userWhere: Prisma.UserWhereInput = {
@@ -215,16 +220,26 @@ export class AttendanceService {
       organizationId: targetOrgId,
       ...(scopedUserIds !== undefined ? { userId: { in: scopedUserIds } } : {}),
       ...(query.status ? { status: query.status } : {}),
-      ...(query.startDate || query.endDate ? { attendanceDate: dateFilter } : {}),
+      ...(query.incompleteOnly === true
+        ? { punchInAt: { not: null }, punchOutAt: null }
+        : {}),
+      ...(startDateOnly || endDateOnly ? { attendanceDate: dateFilter } : {}),
       ...(Object.keys(userWhere).length > 0 ? { user: userWhere } : {}),
     };
+
+    const orderBy: Prisma.AttendanceOrderByWithRelationInput[] =
+      query.sortBy === 'punchInAt'
+        ? [{ punchInAt: query.sortOrder }, { attendanceDate: 'desc' }]
+        : query.sortBy === 'totalMinutes'
+          ? [{ totalMinutes: query.sortOrder }, { attendanceDate: 'desc' }]
+          : [{ attendanceDate: query.sortOrder }, { punchInAt: 'desc' }];
 
     const [items, total] = await Promise.all([
       this.prisma.attendance.findMany({
         where,
         skip,
         take: query.limit,
-        orderBy: [{ attendanceDate: query.sortOrder }, { punchInAt: 'desc' }],
+        orderBy,
         include: {
           organization: {
             select: { id: true, name: true, slug: true, timezone: true },
@@ -491,8 +506,8 @@ export class AttendanceService {
       const nextStatus =
         totalMinutes < 240 ? AttendanceStatus.HALF_DAY : existing.status;
 
-      const updated = await tx.attendance.update({
-        where: { id: existing.id },
+      const claimed = await tx.attendance.updateMany({
+        where: { id: existing.id, punchOutAt: null },
         data: {
           status: nextStatus,
           punchOutAt,
@@ -503,6 +518,17 @@ export class AttendanceService {
           notes: dto.notes?.trim() ?? existing.notes,
         },
       });
+
+      if (claimed.count === 0) {
+        throw new ConflictException('Attendance punch-out has already been recorded for today');
+      }
+
+      const updated = await tx.attendance.findFirst({
+        where: { id: existing.id, organizationId },
+      });
+      if (!updated) {
+        throw new NotFoundException('Attendance record not found');
+      }
 
       await tx.$executeRaw`
         UPDATE attendance
@@ -630,7 +656,12 @@ export class AttendanceService {
     return Number(parts.find((p) => p.type === 'hour')?.value ?? date.getUTCHours());
   }
 
-  private toDateOnly(date: Date): Date {
-    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  private parseDateOnlyInput(raw: string): Date {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim());
+    if (match) {
+      return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    }
+    const parsed = new Date(raw);
+    return new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate()));
   }
 }

@@ -290,6 +290,20 @@ export class RedisService implements OnModuleDestroy {
     }
   }
 
+  async deleteFlag(key: string): Promise<void> {
+    if (this.useInMemoryForTests) {
+      this.memValues.delete(key);
+      return;
+    }
+
+    try {
+      const client = await this.getConnectedClient();
+      await client.del(key);
+    } catch (error) {
+      this.logger.warn(`Redis deleteFlag failed for ${key}: ${(error as Error).message}`);
+    }
+  }
+
   private cleanupMem(): void {
     const now = Date.now();
     for (const [k, v] of this.memValues.entries()) {

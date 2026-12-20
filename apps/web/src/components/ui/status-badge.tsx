@@ -30,6 +30,7 @@ const STATUS_VARIANT_MAP: Record<string, BadgeVariant> = {
   CANCELLED: 'danger',
   FAILED: 'danger',
   CRITICAL: 'danger',
+  URGENT: 'danger',
   OUTSIDE_GEOFENCE: 'danger',
   OVERDUE: 'danger',
   OPEN: 'danger',

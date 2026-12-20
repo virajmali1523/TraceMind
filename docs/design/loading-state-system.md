@@ -52,11 +52,20 @@ Source: [apps/web/src/components/ui/skeleton-presets.tsx](../../apps/web/src/com
 | `PlatformDirectorySkeleton` | Header + 4 `KpiCardSkeleton`s + `FilterBarSkeleton` + column-matched `TableSkeleton` + pagination shimmer bar (`role="status"` strictly on `TableSkeleton` to avoid duplicate announcements) used on `/platform/organizations` and `/platform/users` |
 | `HierarchySkeleton` | Multi-team collapsible hierarchy groups, role-scoped KPI summary strip, filter bar, and 36px-compliant team/member placeholders |
 | `WorkforceDirectorySkeleton` | `/workforce` route placeholder matching role header, KPI strip, segmented directory/team tabs, filter bar, and 6-column paginated table |
+| `CustomersPageSkeleton` | `/customers` route placeholder matching header, 4 customer summary KPI cards, 3-input search/sort toolbar, 6-column directory table, and pagination controls |
+| `AssignmentsPageSkeleton` | `/assignments` route placeholder matching header, 4 assignment workload KPI cards, 5-column filter toolbar, 6-column directory table, and pagination controls |
+| `AttendancePageSkeleton` | `/attendance` route placeholder matching header, optional Team Leader scope tabs & `MyAttendanceCardSkeleton`, 4 attendance analytics KPI cards, 5-column filter toolbar, 7-column directory table, and pagination controls |
 | `ConversationListSkeleton` | Ask TraceMind thread sidebar placeholder |
 | `MessageHistorySkeleton` | Alternating user/assistant chat bubble placeholders |
 | `ReportPreviewSkeleton` | Briefing and AI Report detail/section preview pane |
-| `AnalyticsSectionSkeleton` | Analytics KPI cards + charts + table breakdown per active tab |
-| `IntelligenceWorkspaceSkeleton` | Mode-matched workspace skeletons (`chat`, `briefings`, `anomalies`, `recommendations`, `reports`) |
+| `AnalyticsSectionSkeleton` | Operational Analytics KPI cards (`kpiCount`) + chart grid (`charts`) + table breakdown per active tab |
+| `PlatformAnalyticsSkeleton` | Super Admin governance `/analytics` loading boundary (`header + simplified date filter + 6 KPI cards + role bar chart + org breakdown table`) |
+| `IntelligenceWorkspaceSkeleton` | Mode-matched workspace skeletons (`chat` via `AskTraceMindWorkspaceSkeleton`, `briefings` via `OperationalBriefingsWorkspaceSkeleton`, `anomalies`, `recommendations`, `reports`) |
+| `AskTraceMindWorkspaceSkeleton` | Dedicated `Ask TraceMind` split-pane placeholder (`320px` sidebar + workspace header/context filter strip + categorized suggested-question cards / thread + composer bar) |
+| `OperationalBriefingsWorkspaceSkeleton` | Dedicated `Operational Briefings` split-pane workspace placeholder (header card, 3 KPI summary cards, `BriefingHistorySkeleton`, and `BriefingDetailSkeleton`) |
+| `BriefingHistorySkeleton` | Filter bar + compact 2-row history item placeholders (`aspect-neutral`, badge + title + reporting window) matching `BriefingsWorkspace` left history pane |
+| `BriefingDetailSkeleton` | Header badges + reporting window + Executive Summary card + 6-card `Authoritative Operational Metrics` grid + operational highlight & trend card placeholders |
+| `BriefingScheduleSkeleton` | Recurring schedule card list placeholder inside `BriefingSchedulesModal` matching frequency, scope, next run, and action triggers |
 | `SettingsSkeleton` | Profile/security cards + optional Super Admin/Admin audit trail table |
 
 ---
@@ -65,14 +74,16 @@ Source: [apps/web/src/components/ui/skeleton-presets.tsx](../../apps/web/src/com
 
 Dedicated `loading.tsx` files inside `apps/web/src/app/(dashboard)/` render inside `<AppShell>` so the persistent Sidebar and Header stay mounted during route transitions:
 
-- [apps/web/src/app/(dashboard)/loading.tsx](../../apps/web/src/app/(dashboard)/loading.tsx): Default table-workspace boundary covering `/customers` and `/assignments`.
+- [apps/web/src/app/(dashboard)/loading.tsx](../../apps/web/src/app/(dashboard)/loading.tsx): Default table-workspace fallback inside `<AppShell>`.
+- [apps/web/src/app/(dashboard)/assignments/loading.tsx](../../apps/web/src/app/(dashboard)/assignments/loading.tsx) (renders `AssignmentsPageSkeleton`)
 - [apps/web/src/app/(dashboard)/platform/organizations/loading.tsx](../../apps/web/src/app/(dashboard)/platform/organizations/loading.tsx)
 - [apps/web/src/app/(dashboard)/platform/users/loading.tsx](../../apps/web/src/app/(dashboard)/platform/users/loading.tsx)
 - [apps/web/src/app/(dashboard)/dashboard/loading.tsx](../../apps/web/src/app/(dashboard)/dashboard/loading.tsx)
 - [apps/web/src/app/(dashboard)/hierarchy/loading.tsx](../../apps/web/src/app/(dashboard)/hierarchy/loading.tsx)
 - [apps/web/src/app/(dashboard)/workforce/loading.tsx](../../apps/web/src/app/(dashboard)/workforce/loading.tsx) (renders `WorkforceDirectorySkeleton`)
-- [apps/web/src/app/(dashboard)/attendance/loading.tsx](../../apps/web/src/app/(dashboard)/attendance/loading.tsx) (matches `PageHeaderSkeleton`, role/scope segmented tab placeholders, `MyAttendanceCardSkeleton`, `KpiCardSkeleton`, `5`-input `FilterBarSkeleton`, and `7`-column `TableSkeleton`)
-- [apps/web/src/app/(dashboard)/visits/loading.tsx](../../apps/web/src/app/(dashboard)/visits/loading.tsx)
+- [apps/web/src/app/(dashboard)/customers/loading.tsx](../../apps/web/src/app/(dashboard)/customers/loading.tsx) (renders `CustomersPageSkeleton`)
+- [apps/web/src/app/(dashboard)/attendance/loading.tsx](../../apps/web/src/app/(dashboard)/attendance/loading.tsx) (renders `AttendancePageSkeleton`)
+- [apps/web/src/app/(dashboard)/visits/loading.tsx](../../apps/web/src/app/(dashboard)/visits/loading.tsx) (renders `VisitsPageSkeleton`; `VisitEvidencePanel` renders `VisitEvidenceSkeleton` on explicit preview stream)
 - [apps/web/src/app/(dashboard)/analytics/loading.tsx](../../apps/web/src/app/(dashboard)/analytics/loading.tsx)
 - [apps/web/src/app/(dashboard)/intelligence/loading.tsx](../../apps/web/src/app/(dashboard)/intelligence/loading.tsx)
 - [apps/web/src/app/(dashboard)/settings/loading.tsx](../../apps/web/src/app/(dashboard)/settings/loading.tsx)

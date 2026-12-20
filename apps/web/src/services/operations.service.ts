@@ -157,6 +157,7 @@ export interface CustomerRecord {
   geofenceRadiusM: number;
   notes?: string | null;
   createdAt: string;
+  updatedAt?: string;
   _count?: { assignments: number; visits: number };
 }
 
@@ -166,6 +167,7 @@ export interface CustomerDetailRecord extends CustomerRecord {
     status: string;
     verificationStatus: string;
     checkedInAt?: string | null;
+    checkedOutAt?: string | null;
     isWithinGeofence: boolean;
     agent: { id: string; firstName: string; lastName: string };
   }>;
@@ -187,8 +189,10 @@ export interface AssignmentRecord {
   priority: AssignmentPriority;
   dueAt?: string | null;
   scheduledStart?: string | null;
+  scheduledEnd?: string | null;
   completedAt?: string | null;
   createdAt: string;
+  updatedAt?: string;
   customer: { id: string; name: string; city?: string | null; addressLine1?: string | null };
   assignee?: {
     id: string;
@@ -198,6 +202,21 @@ export interface AssignmentRecord {
     employeeCode?: string | null;
   } | null;
   team?: { id: string; name: string } | null;
+}
+
+export interface AssignmentDetailRecord extends AssignmentRecord {
+  customer: {
+    id: string;
+    name: string;
+    companyName?: string | null;
+    city?: string | null;
+    addressLine1?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    geofenceRadiusM?: number;
+  };
+  team?: { id: string; name: string; leaderId?: string } | null;
+  createdBy?: { id: string; firstName: string; lastName: string } | null;
 }
 
 export interface AuditLogRecord {
@@ -282,6 +301,20 @@ export interface VisitEvidenceMetadata {
   createdAt: string;
 }
 
+export interface VisitReviewHistoryItem {
+  id: string;
+  action: string;
+  createdAt: string;
+  beforeState?: { verificationStatus?: string } | null;
+  afterState?: { verificationStatus?: string; reviewNotes?: string | null } | null;
+  actor?: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+  } | null;
+}
+
 export interface VisitRecord {
   id: string;
   organizationId: string;
@@ -300,7 +333,7 @@ export interface VisitRecord {
   reviewNotes?: string | null;
   verifiedAt?: string | null;
   createdAt: string;
-  organization?: { id: string; name: string; slug: string } | null;
+  organization?: { id: string; name: string; slug: string; timezone?: string | null } | null;
   customer: {
     id: string;
     name: string;
@@ -340,6 +373,7 @@ export interface VisitRecord {
   } | null;
   _count?: { evidences: number };
   evidences?: VisitEvidenceMetadata[];
+  reviewHistory?: VisitReviewHistoryItem[];
 }
 
 export const operationsService = {
@@ -479,9 +513,29 @@ export const operationsService = {
       body: JSON.stringify(input),
     });
   },
-  getCustomers(search?: string) {
-    const qs = search ? `?limit=50&search=${encodeURIComponent(search)}` : '?limit=50';
-    return apiRequest<PaginatedResult<CustomerRecord>>(`/customers${qs}`);
+  getCustomers(
+    searchOrParams?:
+      | string
+      | {
+          page?: number;
+          limit?: number;
+          search?: string;
+          sortOrder?: 'asc' | 'desc';
+        },
+  ) {
+    const params =
+      typeof searchOrParams === 'string'
+        ? { search: searchOrParams }
+        : (searchOrParams ?? {});
+    const sp = new URLSearchParams({
+      page: String(params.page ?? 1),
+      limit: String(params.limit ?? 20),
+      sortOrder: params.sortOrder ?? 'desc',
+    });
+    if (params.search?.trim()) {
+      sp.set('search', params.search.trim());
+    }
+    return apiRequest<PaginatedResult<CustomerRecord>>(`/customers?${sp.toString()}`);
   },
   getCustomer(id: string) {
     return apiRequest<CustomerDetailRecord>(`/customers/${id}`);
@@ -504,19 +558,45 @@ export const operationsService = {
     });
   },
   getAssignments(params?: {
+    page?: number;
+    limit?: number;
     search?: string;
     status?: AssignmentStatus | '';
     priority?: AssignmentPriority | '';
+    assigneeId?: string;
+    teamId?: string;
+    customerId?: string;
+    overdue?: boolean;
+    sortBy?: 'createdAt' | 'dueAt';
+    sortOrder?: 'asc' | 'desc';
   }) {
-    const sp = new URLSearchParams({ limit: '50' });
-    if (params?.search) sp.set('search', params.search);
+    const sp = new URLSearchParams({
+      page: String(params?.page ?? 1),
+      limit: String(params?.limit ?? 20),
+      sortOrder: params?.sortOrder ?? 'desc',
+    });
+    if (params?.sortBy) sp.set('sortBy', params.sortBy);
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
     if (params?.status) sp.set('status', params.status);
     if (params?.priority) sp.set('priority', params.priority);
+    if (params?.assigneeId) sp.set('assigneeId', params.assigneeId);
+    if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.customerId) sp.set('customerId', params.customerId);
+    if (params?.overdue) sp.set('overdue', 'true');
     return apiRequest<PaginatedResult<AssignmentRecord>>(`/assignments?${sp.toString()}`);
+  },
+  getAssignment(id: string) {
+    return apiRequest<AssignmentDetailRecord>(`/assignments/${id}`);
   },
   createAssignment(input: CreateAssignmentInput) {
     return apiRequest<AssignmentRecord>('/assignments', {
       method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  updateAssignment(id: string, input: Record<string, unknown>) {
+    return apiRequest<AssignmentRecord>(`/assignments/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(input),
     });
   },
@@ -542,6 +622,9 @@ export const operationsService = {
     scope?: 'team' | 'self' | 'all';
     role?: SystemRole | '';
     search?: string;
+    incompleteOnly?: boolean;
+    sortBy?: 'attendanceDate' | 'punchInAt' | 'totalMinutes';
+    sortOrder?: 'asc' | 'desc';
   }) {
     const sp = new URLSearchParams();
     sp.set('page', String(params?.page ?? 1));
@@ -555,6 +638,9 @@ export const operationsService = {
     if (params?.scope) sp.set('scope', params.scope);
     if (params?.role) sp.set('role', params.role);
     if (params?.search) sp.set('search', params.search);
+    if (params?.incompleteOnly) sp.set('incompleteOnly', 'true');
+    if (params?.sortBy) sp.set('sortBy', params.sortBy);
+    if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
     return apiRequest<PaginatedResult<AttendanceRecord>>(`/attendance?${sp.toString()}`);
   },
   getMyTodayAttendance() {
@@ -585,7 +671,10 @@ export const operationsService = {
     agentId?: string;
     teamId?: string;
     customerId?: string;
-    organizationId?: string;
+    incompleteOnly?: boolean;
+    geofenceStatus?: 'WITHIN' | 'OUTSIDE' | 'NOT_EVALUATED' | '';
+    sortBy?: 'createdAt' | 'checkedInAt' | 'checkedOutAt';
+    sortOrder?: 'asc' | 'desc';
     search?: string;
   }) {
     const sp = new URLSearchParams();
@@ -598,7 +687,10 @@ export const operationsService = {
     if (params?.agentId) sp.set('agentId', params.agentId);
     if (params?.teamId) sp.set('teamId', params.teamId);
     if (params?.customerId) sp.set('customerId', params.customerId);
-    if (params?.organizationId) sp.set('organizationId', params.organizationId);
+    if (params?.incompleteOnly) sp.set('incompleteOnly', 'true');
+    if (params?.geofenceStatus) sp.set('geofenceStatus', params.geofenceStatus);
+    if (params?.sortBy) sp.set('sortBy', params.sortBy);
+    if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
     if (params?.search) sp.set('search', params.search);
     return apiRequest<PaginatedResult<VisitRecord>>(`/visits?${sp.toString()}`);
   },
@@ -613,6 +705,7 @@ export const operationsService = {
         | VisitVerificationStatus.FLAGGED
         | VisitVerificationStatus.REJECTED;
       reviewNotes?: string;
+      expectedVerificationStatus?: VisitVerificationStatus;
     },
   ) {
     return apiRequest<VisitRecord>(`/visits/${id}/review`, {
@@ -620,20 +713,33 @@ export const operationsService = {
       body: JSON.stringify(input),
     });
   },
-  async fetchVisitEvidenceBlobUrl(visitId: string, evidenceId: string): Promise<string> {
+  async fetchVisitEvidenceBlob(
+    visitId: string,
+    evidenceId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<{ url: string; mimeType: string; sizeBytes: number }> {
     const token = getAccessToken();
     const res = await fetch(
       `${WEB_ENV.apiUrl}/visits/${visitId}/evidences/${evidenceId}/file`,
       {
         credentials: 'include',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: options?.signal,
       },
     );
     if (!res.ok) {
-      throw new Error('Unable to load visit evidence file');
+      throw new Error(`Unable to load visit evidence file (${res.status})`);
     }
     const blob = await res.blob();
-    return URL.createObjectURL(blob);
+    return {
+      url: URL.createObjectURL(blob),
+      mimeType: blob.type || res.headers.get('content-type') || 'application/octet-stream',
+      sizeBytes: blob.size,
+    };
+  },
+  async fetchVisitEvidenceBlobUrl(visitId: string, evidenceId: string): Promise<string> {
+    const result = await operationsService.fetchVisitEvidenceBlob(visitId, evidenceId);
+    return result.url;
   },
   getIntelligenceStatus() {
     return apiRequest<IntelligenceStatusResponse>('/intelligence/status');

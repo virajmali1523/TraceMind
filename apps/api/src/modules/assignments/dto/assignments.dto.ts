@@ -1,5 +1,7 @@
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import {
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsOptional,
@@ -26,6 +28,24 @@ export class AssignmentsQueryDto extends PaginationQueryDto {
   @IsUUID()
   @IsOptional()
   assigneeId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  teamId?: string;
+
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  customerId?: string;
+
+  @ApiPropertyOptional({ description: 'Filter overdue open assignments (dueAt < now)' })
+  @Transform(({ value }) =>
+    value === undefined || value === '' ? undefined : value === true || value === 'true',
+  )
+  @IsBoolean()
+  @IsOptional()
+  overdue?: boolean;
 }
 
 export class CreateAssignmentDto {

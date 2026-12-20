@@ -218,4 +218,109 @@ describe('BriefingSnapshotService & BriefingAccuracyValidator', () => {
     });
     expect(wrongPeriod.valid).toBe(false);
   });
+
+  it('formats zero-denominator rates and missing geofence evaluations without fake 0% values', async () => {
+    const zeroOpsAnalytics = {
+      ...mockAnalytics,
+      getExecutiveOverview: jest.fn().mockResolvedValue({
+        period: {
+          preset: 'custom',
+          startDate: '2026-02-29',
+          endDate: '2026-02-29',
+          prevStartDate: '2026-02-28',
+          prevEndDate: '2026-02-28',
+          timezone: 'America/New_York',
+          timezoneScope: 'ORGANIZATION',
+          dayCount: 1,
+        },
+        denominators: {
+          attendanceRecorded: 0,
+          visitTotal: 0,
+          visitEligibleForVerification: 0,
+          assignmentTotal: 0,
+          assignmentEligible: 0,
+        },
+        kpis: {
+          totalEmployees: { current: 3, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          activeEmployees: { current: 3, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          attendanceRate: { current: 0, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          completedVisits: { current: 0, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          visitVerificationRate: { current: 0, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          assignmentCompletionRate: { current: 0, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          pendingAssignments: { current: 0, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+          overdueAssignments: { current: 0, previous: null, delta: null, deltaPercent: null, direction: 'na' },
+        },
+        trends: [],
+        verificationDistribution: [],
+        comparisons: [],
+      }),
+      getAttendanceAnalytics: jest.fn().mockResolvedValue({
+        metrics: {
+          totalRecorded: 0,
+          presentRecords: 0,
+          absentRecords: 0,
+          lateRecords: 0,
+          halfDayRecords: 0,
+          incompleteRecords: 0,
+          attendanceRate: 0,
+          punctualityRate: 0,
+          avgWorkingMinutes: 0,
+        },
+        statusDistribution: [],
+      }),
+      getVisitAnalytics: jest.fn().mockResolvedValue({
+        metrics: {
+          totalVisits: 0,
+          completedVisits: 0,
+          visitVerificationRate: 0,
+          pendingVerification: 0,
+          verificationEligibleDenominator: 0,
+          geofenceEvaluatedCount: 0,
+          withinGeofenceCount: 0,
+          geofenceComplianceRate: 0,
+        },
+        verificationDistribution: [],
+      }),
+      getAssignmentAnalytics: jest.fn().mockResolvedValue({
+        metrics: {
+          totalAssignments: 0,
+          completedCount: 0,
+          overdueCount: 0,
+          completionRate: 0,
+        },
+        priorityDistribution: [],
+      }),
+    } as unknown as AnalyticsService;
+
+    const snapshotSvc = new BriefingSnapshotService(zeroOpsAnalytics, cfg);
+    const period = resolveBriefingPeriodWindow({
+      briefingType: 'DAILY',
+      timezone: 'America/New_York',
+      timezoneScope: 'ORGANIZATION',
+      now: new Date('2024-03-01T10:00:00Z'), // leap-day previous completed day 2024-02-29
+    });
+    expect(period.startDateKey).toBe('2024-02-29');
+    expect(period.endDateKey).toBe('2024-02-29');
+
+    const snapshot = await snapshotSvc.buildSnapshot({
+      actor: makeActor(),
+      briefingType: 'DAILY',
+      scopeType: 'ORGANIZATION',
+      organizationId: 'org-1',
+      teamId: null,
+      scopeLabel: 'Org One',
+      period,
+    });
+
+    const attRate = snapshot.keyMetrics.find((m) => m.key === 'attendanceRate');
+    const verRate = snapshot.keyMetrics.find((m) => m.key === 'visitVerificationRate');
+    const asnRate = snapshot.keyMetrics.find((m) => m.key === 'assignmentCompletionRate');
+    const geoRate = snapshot.keyMetrics.find((m) => m.key === 'geofenceCompliance');
+
+    expect(attRate?.formattedValue).toBe('—');
+    expect(verRate?.formattedValue).toBe('—');
+    expect(asnRate?.formattedValue).toBe('—');
+    expect(geoRate?.formattedValue).toBe('—');
+    expect(geoRate?.scopeNote).toContain('Not evaluated');
+  });
 });

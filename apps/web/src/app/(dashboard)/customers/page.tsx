@@ -1,210 +1,280 @@
 'use client';
 
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, Eye, MapPin, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Briefcase,
+  Building2,
+  ClipboardCheck,
+  Eye,
+  Info,
+  MapPin,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { SystemRole } from '@tracemind/shared-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
-import { Modal } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { DetailDrawerSkeleton } from '@/components/ui/skeleton-presets';
-import { ErrorState } from '@/components/ui/states';
-import { useToast } from '@/components/ui/toast';
-import { SiteMapPreview } from '@/components/maps/site-map-preview';
+import { Select, type SelectOption } from '@/components/ui/select';
+import { CustomersPageSkeleton } from '@/components/ui/skeleton-presets';
+import { EmptyState, ErrorState, InlineErrorBanner } from '@/components/ui/states';
+import { KpiStatCard } from '@/features/analytics/kpi-stat-card';
+import { CustomerArchiveDialog } from '@/features/customers/customer-archive-dialog';
+import { CustomerDetailDrawer } from '@/features/customers/customer-detail-drawer';
+import { CustomerFormModal } from '@/features/customers/customer-form-modal';
+import {
+  formatCustomerLocality,
+  hasCustomerCoordinates,
+} from '@/features/customers/customer-helpers';
+import { formatShortDate, getInitials } from '@/features/platform/platform-helpers';
+import { formatCount } from '@/lib/format';
 import { ApiClientError } from '@/lib/api-client';
 import { useAuth } from '@/providers/auth-provider';
 import { type CustomerRecord, operationsService } from '@/services/operations.service';
 
-const EMPTY_FORM = {
-  name: '',
-  companyName: '',
-  email: '',
-  phone: '',
-  addressLine1: '',
-  city: '',
-  state: '',
-  latitude: '',
-  longitude: '',
-  geofenceRadiusM: '150',
-  notes: '',
-};
+const PAGE_LIMIT = 20;
+
+const SORT_OPTIONS: SelectOption[] = [
+  { value: 'desc', label: 'Created: Newest first' },
+  { value: 'asc', label: 'Created: Oldest first' },
+];
 
 export default function CustomersPage() {
   const { user } = useAuth();
-  const { notify } = useToast();
-  const queryClient = useQueryClient();
-  const isOrgAdmin = user?.role === SystemRole.ORGANIZATION_ADMIN;
+  return <CustomersPageInner key={`${user?.id ?? 'anon'}-${user?.organizationId ?? 'none'}`} />;
+}
 
-  const [search, setSearch] = React.useState('');
+function CustomersPageInner() {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === SystemRole.SUPER_ADMIN;
+  const isOrgAdmin = user?.role === SystemRole.ORGANIZATION_ADMIN;
+  const isTeamLeader = user?.role === SystemRole.TEAM_LEADER;
+  const canWrite = isOrgAdmin || isTeamLeader;
+  const canLoadCustomers = Boolean(user && !isSuperAdmin);
+
+  const [page, setPage] = React.useState(1);
+  const [searchInput, setSearchInput] = React.useState('');
+  const [debouncedSearch, setDebouncedSearch] = React.useState('');
+  const [sortOrder, setSortOrder] = React.useState<'asc' | 'desc'>('desc');
+
   const [formOpen, setFormOpen] = React.useState(false);
-  const [editingId, setEditingId] = React.useState<string | null>(null);
-  const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [form, setForm] = React.useState(EMPTY_FORM);
+  const [editingCustomer, setEditingCustomer] = React.useState<CustomerRecord | null>(null);
+  const [selectedCustomerId, setSelectedCustomerId] = React.useState<string | null>(null);
+  const [archiveTarget, setArchiveTarget] = React.useState<CustomerRecord | null>(null);
+
+  // Debounce server search and reset pagination cleanly
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const normalized = searchInput.trim();
+      setDebouncedSearch((prev) => {
+        if (prev !== normalized) {
+          setPage(1);
+        }
+        return normalized;
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const customersQuery = useQuery({
-    queryKey: ['customers', user?.organizationId, search],
-    queryFn: () => operationsService.getCustomers(search.trim() || undefined),
-    enabled: Boolean(user),
+    queryKey: ['customers', user?.id, user?.organizationId, page, sortOrder, debouncedSearch],
+    queryFn: () =>
+      operationsService.getCustomers({
+        page,
+        limit: PAGE_LIMIT,
+        sortOrder,
+        search: debouncedSearch || undefined,
+      }),
+    placeholderData: (previousData) => previousData,
+    enabled: canLoadCustomers,
   });
 
-  const detailQuery = useQuery({
-    queryKey: ['customer-detail', selectedId],
-    queryFn: () => operationsService.getCustomer(selectedId!),
-    enabled: Boolean(selectedId),
+  const overviewQuery = useQuery({
+    queryKey: ['analytics', 'overview', user?.id, user?.organizationId],
+    queryFn: () => operationsService.getOverviewMetrics(),
+    enabled: canLoadCustomers,
   });
 
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const payload = {
-        name: form.name,
-        companyName: form.companyName || undefined,
-        email: form.email || undefined,
-        phone: form.phone || undefined,
-        addressLine1: form.addressLine1 || undefined,
-        city: form.city || undefined,
-        state: form.state || undefined,
-        latitude: form.latitude ? Number(form.latitude) : undefined,
-        longitude: form.longitude ? Number(form.longitude) : undefined,
-        geofenceRadiusM: Number(form.geofenceRadiusM || 150),
-        notes: form.notes || undefined,
-      };
-      return editingId
-        ? operationsService.updateCustomer(editingId, payload)
-        : operationsService.createCustomer(payload);
-    },
-    onSuccess: () => {
-      notify({
-        tone: 'success',
-        title: editingId ? 'Customer updated' : 'Customer created',
-      });
-      setFormOpen(false);
-      setEditingId(null);
-      setForm(EMPTY_FORM);
-      void queryClient.invalidateQueries({ queryKey: ['customers'] });
-      void queryClient.invalidateQueries({ queryKey: ['analytics'] });
-    },
-    onError: (err) => {
-      notify({
-        tone: 'error',
-        title: 'Save failed',
-        description: err instanceof ApiClientError ? err.message : 'Unable to save customer',
-      });
-    },
-  });
+  const items = React.useMemo(
+    () => customersQuery.data?.items ?? [],
+    [customersQuery.data?.items],
+  );
+  const meta = customersQuery.data?.meta;
+  const overview = overviewQuery.data;
+  const timezone = user?.organization?.timezone;
+  const hasFilters = Boolean(searchInput.trim() || sortOrder !== 'desc');
 
-  const archiveMutation = useMutation({
-    mutationFn: operationsService.archiveCustomer,
-    onSuccess: () => {
-      notify({ tone: 'success', title: 'Customer archived' });
-      void queryClient.invalidateQueries({ queryKey: ['customers'] });
-    },
-    onError: (err) => {
-      notify({
-        tone: 'error',
-        title: 'Archive failed',
-        description: err instanceof ApiClientError ? err.message : 'Unable to archive customer',
-      });
-    },
-  });
+  const selectedSummaryRow = React.useMemo(
+    () => items.find((c) => c.id === selectedCustomerId) ?? null,
+    [items, selectedCustomerId],
+  );
 
-  if (customersQuery.isError) {
+  const openCreateModal = () => {
+    if (!canWrite) return;
+    setEditingCustomer(null);
+    setFormOpen(true);
+  };
+
+  const openEditModal = (customer: CustomerRecord) => {
+    if (!canWrite) return;
+    setEditingCustomer(customer);
+    setFormOpen(true);
+  };
+
+  const handleClearFilters = () => {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setSortOrder('desc');
+    setPage(1);
+  };
+
+  if (customersQuery.isLoading && !customersQuery.data) {
+    return <CustomersPageSkeleton />;
+  }
+
+  if (customersQuery.isError && !customersQuery.data) {
     const message =
       customersQuery.error instanceof ApiClientError
         ? customersQuery.error.message
-        : 'Unable to load customers.';
+        : 'Unable to load customer sites.';
     return <ErrorState description={message} onRetry={() => void customersQuery.refetch()} />;
   }
-
-  const openCreate = () => {
-    setEditingId(null);
-    setForm(EMPTY_FORM);
-    setFormOpen(true);
-  };
-
-  const openEdit = (row: CustomerRecord) => {
-    setEditingId(row.id);
-    setForm({
-      name: row.name,
-      companyName: row.companyName ?? '',
-      email: row.email ?? '',
-      phone: row.phone ?? '',
-      addressLine1: row.addressLine1 ?? '',
-      city: row.city ?? '',
-      state: row.state ?? '',
-      latitude: row.latitude !== null && row.latitude !== undefined ? String(row.latitude) : '',
-      longitude:
-        row.longitude !== null && row.longitude !== undefined ? String(row.longitude) : '',
-      geofenceRadiusM: String(row.geofenceRadiusM ?? 150),
-      notes: row.notes ?? '',
-    });
-    setFormOpen(true);
-  };
 
   const columns: DataTableColumn<CustomerRecord>[] = [
     {
       key: 'name',
       header: 'Customer / Site',
       render: (row) => (
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Building2 className="h-4 w-4" />
+        <div className="flex max-w-[240px] min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-tint text-xs font-semibold text-primary">
+            {getInitials([row.name])}
           </div>
-          <div>
-            <p className="font-semibold text-foreground">{row.name}</p>
-            <p className="text-xs text-muted">{row.companyName || row.email || 'Site account'}</p>
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-foreground" title={row.name}>
+              {row.name}
+            </p>
+            <p
+              className="truncate text-xs text-muted"
+              title={row.companyName || 'Direct customer site'}
+            >
+              {row.companyName || 'Direct customer site'}
+            </p>
           </div>
+        </div>
+      ),
+    },
+    {
+      key: 'contact',
+      header: 'Contact',
+      render: (row) => (
+        <div className="max-w-[190px] min-w-0">
+          <p
+            className="truncate text-xs font-medium text-foreground"
+            title={row.email || row.phone || 'Not provided'}
+          >
+            {row.email || row.phone || 'Not provided'}
+          </p>
+          <p className="truncate text-[11px] text-muted">
+            {row.email && row.phone ? row.phone : row.email ? 'No phone listed' : 'Directory contact'}
+          </p>
         </div>
       ),
     },
     {
       key: 'location',
       header: 'Location & Geofence',
+      render: (row) => {
+        const locality = formatCustomerLocality(row);
+        return (
+          <div className="max-w-[240px] min-w-0">
+            <p className="truncate text-xs font-medium text-foreground" title={locality}>
+              {locality}
+            </p>
+            <p className="mt-0.5 truncate font-mono text-[11px] text-muted">
+              {hasCustomerCoordinates(row)
+                ? `${row.latitude.toFixed(4)}, ${row.longitude.toFixed(4)} · ${formatCount(row.geofenceRadiusM)}m`
+                : `Location not configured · ${formatCount(row.geofenceRadiusM)}m`}
+            </p>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'operations',
+      header: 'Operations',
       render: (row) => (
-        <div>
-          <p className="text-xs font-medium text-foreground">
-            {[row.addressLine1, row.city, row.state].filter(Boolean).join(', ') || 'No address'}
-          </p>
-          <p className="mt-0.5 text-[11px] text-muted">
-            {row.latitude !== null && row.latitude !== undefined
-              ? `${row.latitude.toFixed(4)}, ${row.longitude?.toFixed(4)} • ${row.geofenceRadiusM}m radius`
-              : `Geofence: ${row.geofenceRadiusM}m (no coordinates)`}
-          </p>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <Badge variant="outline">{formatCount(row._count?.assignments ?? 0)} tasks</Badge>
+          <Badge variant="neutral">{formatCount(row._count?.visits ?? 0)} visits</Badge>
         </div>
       ),
     },
     {
-      key: 'activity',
-      header: 'Operations',
+      key: 'createdAt',
+      header: 'Added',
+      align: 'right',
       render: (row) => (
-        <div className="flex gap-1.5">
-          <Badge variant="outline">{row._count?.assignments ?? 0} tasks</Badge>
-          <Badge variant="secondary">{row._count?.visits ?? 0} visits</Badge>
-        </div>
+        <span className="whitespace-nowrap text-xs text-muted">
+          {formatShortDate(row.createdAt, timezone)}
+        </span>
       ),
     },
     {
       key: 'actions',
       header: 'Actions',
+      align: 'right',
       render: (row) => (
-        <div className="flex items-center gap-1.5">
-          <Button size="sm" variant="outline" onClick={() => setSelectedId(row.id)}>
-            <Eye className="h-3.5 w-3.5" />
-            View
+        <div
+          className="flex items-center justify-end gap-1 whitespace-nowrap"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="px-2"
+            title="Inspect customer details"
+            aria-label={`Inspect ${row.name}`}
+            onClick={() => setSelectedCustomerId(row.id)}
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="sr-only">Inspect</span>
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => openEdit(row)} aria-label="Edit customer">
-            <Pencil className="h-3.5 w-3.5" />
-          </Button>
-          {isOrgAdmin ? (
+          {canWrite ? (
             <Button
+              type="button"
               size="sm"
               variant="ghost"
-              onClick={() => archiveMutation.mutate(row.id)}
-              aria-label="Archive customer"
+              className="px-2"
+              title="Edit customer site"
+              aria-label={`Edit ${row.name}`}
+              onClick={() => openEditModal(row)}
             >
-              <Trash2 className="h-3.5 w-3.5 text-danger" />
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="sr-only">Edit</span>
+            </Button>
+          ) : null}
+          {isOrgAdmin ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="px-2"
+              title="Archive customer site"
+              aria-label={`Archive ${row.name}`}
+              data-testid={`archive-customer-${row.id}`}
+              onClick={() => setArchiveTarget(row)}
+            >
+              <Trash2 className="h-3.5 w-3.5 text-danger-text" aria-hidden="true" />
+              <span className="sr-only">Archive</span>
             </Button>
           ) : null}
         </div>
@@ -212,213 +282,244 @@ export default function CustomersPage() {
     },
   ];
 
+  const activeCustomersCount =
+    overview?.totalCustomers ?? (!debouncedSearch ? (meta?.total ?? null) : null);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-primary">Customers & Sites</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Customers</h1>
           <p className="mt-1 text-sm text-muted">
-            Manage geolocated property sites, customer contacts, and PostGIS geofence boundaries.
+            Shared customer sites, contact details, and geofence configurations for{' '}
+            {user?.organization?.name ?? 'your organization'}.
+            {isTeamLeader ? ' Team Leaders may inspect, add, and update sites; archival is restricted to Organization Admins.' : ''}
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="h-4 w-4" />
-          Add Customer Site
-        </Button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              void customersQuery.refetch();
+              void overviewQuery.refetch();
+            }}
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            Refresh
+          </Button>
+          {canWrite ? (
+            <Button
+              type="button"
+              onClick={openCreateModal}
+              data-testid="add-customer-button"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Add Customer Site
+            </Button>
+          ) : null}
+        </div>
       </div>
 
-      <div className="relative max-w-md">
-        <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label="Search customers, companies, or cities"
-          placeholder="Search customers, companies, or cities..."
-          className="pl-9"
+      {customersQuery.isError && customersQuery.data ? (
+        <InlineErrorBanner
+          message="Unable to refresh customer directory. Showing last loaded entries."
+          onRetry={() => void customersQuery.refetch()}
         />
-      </div>
+      ) : null}
 
-      <DataTable
-        columns={columns}
-        data={customersQuery.data?.items ?? []}
-        rowKey={(row) => row.id}
-        isLoading={customersQuery.isLoading}
-        isFetching={customersQuery.isFetching}
-        emptyTitle="No customers added yet"
-        emptyDescription="Add your first customer site with GPS coordinates and geofence radius."
+      <section aria-label="Customer operational summary">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiStatCard
+            label="Active Customers"
+            value={activeCustomersCount}
+            isLoading={overviewQuery.isLoading && activeCustomersCount === null}
+            icon={Building2}
+            hint="Non-archived sites in organization"
+            definition="Total non-archived customer sites registered within your organization."
+          />
+          <KpiStatCard
+            label="Active Assignments"
+            value={overview?.activeAssignments ?? null}
+            isLoading={overviewQuery.isLoading}
+            icon={Briefcase}
+            hint={
+              isTeamLeader
+                ? 'Open tasks assigned to your team'
+                : 'Pending, assigned, or in progress'
+            }
+            definition="Count of PENDING, ASSIGNED, and IN_PROGRESS assignments within your authorized scope."
+          />
+          <KpiStatCard
+            label="Verified Visits"
+            value={overview?.verifiedVisits ?? null}
+            isLoading={overviewQuery.isLoading}
+            icon={ClipboardCheck}
+            hint={
+              overview?.pendingVisits !== undefined
+                ? `${formatCount(overview.pendingVisits)} pending review`
+                : 'Completed visit verifications'
+            }
+            definition="Customer visits verified as compliant within your authorized scope."
+          />
+          <KpiStatCard
+            label="Today's Visits"
+            value={overview?.todaysVisits ?? null}
+            isLoading={overviewQuery.isLoading}
+            icon={MapPin}
+            hint={
+              isTeamLeader
+                ? 'Team check-ins recorded today'
+                : 'Organization check-ins recorded today'
+            }
+            definition="Customer visits logged since start of today in your organization timezone."
+          />
+        </div>
+      </section>
+
+      <Card>
+        <CardContent className="space-y-3 p-4">
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-12 lg:items-end">
+            <div className="lg:col-span-6">
+              <Label htmlFor="customers-search" className="mb-1.5 block text-xs font-medium text-muted">
+                Search Customers
+              </Label>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="customers-search"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  aria-label="Search customers by name, company, or city"
+                  placeholder="Search customer name, company, or city..."
+                  className="pl-9"
+                />
+              </div>
+            </div>
+
+            <div className="lg:col-span-4">
+              <Select
+                id="customers-sort"
+                label="Sort Order"
+                value={sortOrder}
+                onChange={(val) => {
+                  setSortOrder(val === 'asc' ? 'asc' : 'desc');
+                  setPage(1);
+                }}
+                options={SORT_OPTIONS}
+              />
+            </div>
+
+            {hasFilters ? (
+              <div className="lg:col-span-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full"
+                  onClick={handleClearFilters}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  Clear Filters
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          <p className="flex items-center gap-1.5 text-xs text-muted">
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Server search queries customer name, company name, and city across all active organization sites. Archived sites and coordinate status filters are not exposed by the active list endpoint.
+            </span>
+          </p>
+        </CardContent>
+      </Card>
+
+      {items.length === 0 && !customersQuery.isLoading && !customersQuery.isFetching ? (
+        <Card>
+          <CardContent className="p-6">
+            <EmptyState
+              icon={Building2}
+              title={debouncedSearch ? 'No matching customer sites' : 'No customer sites added yet'}
+              description={
+                debouncedSearch
+                  ? 'No active customers matched your search criteria. Try clearing filters or checking spelling.'
+                  : 'Add your first customer site to track assignments, field visits, and optional geofence coordinates.'
+              }
+              action={
+                debouncedSearch ? (
+                  <Button type="button" variant="outline" size="sm" onClick={handleClearFilters}>
+                    Clear Search
+                  </Button>
+                ) : canWrite ? (
+                  <Button type="button" size="sm" onClick={openCreateModal}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Add Customer Site
+                  </Button>
+                ) : undefined
+              }
+            />
+          </CardContent>
+        </Card>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={items}
+          rowKey={(row) => row.id}
+          isLoading={customersQuery.isLoading}
+          isFetching={customersQuery.isFetching}
+          onRowClick={(row) => setSelectedCustomerId(row.id)}
+          emptyTitle="No customer sites added yet"
+          emptyDescription="Add your first customer site to track assignments, field visits, and optional geofence coordinates."
+          pagination={
+            meta
+              ? {
+                  page: meta.page,
+                  total: meta.total,
+                  limit: meta.limit,
+                  onPageChange: setPage,
+                }
+              : undefined
+          }
+        />
+      )}
+
+      <CustomerFormModal
+        open={formOpen}
+        editingCustomer={editingCustomer}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingCustomer(null);
+        }}
       />
 
-      <Modal
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        title={editingId ? 'Edit Customer Site' : 'Add Customer Site'}
-        description="Coordinates are persisted as PostGIS geography(Point, 4326) for visit verification."
-      >
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveMutation.mutate();
+      <CustomerDetailDrawer
+        customerId={selectedCustomerId}
+        summaryRow={selectedSummaryRow}
+        onClose={() => setSelectedCustomerId(null)}
+        onEdit={(customer) => {
+          setSelectedCustomerId(null);
+          openEditModal(customer);
+        }}
+        onArchive={(customer) => {
+          setArchiveTarget(customer);
+        }}
+      />
+
+      {isOrgAdmin ? (
+        <CustomerArchiveDialog
+          customer={archiveTarget}
+          onClose={() => setArchiveTarget(null)}
+          onArchived={(archivedId) => {
+            if (selectedCustomerId === archivedId) {
+              setSelectedCustomerId(null);
+            }
           }}
-        >
-          <div className="space-y-1">
-            <Label htmlFor="custName">Customer / Site Name</Label>
-            <Input
-              id="custName"
-              required
-              placeholder="Skyline Residences Phase II"
-              value={form.name}
-              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-            />
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <Label htmlFor="compName">Company Name</Label>
-              <Input
-                id="compName"
-                value={form.companyName}
-                onChange={(e) => setForm((p) => ({ ...p, companyName: e.target.value }))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="custPhone">Phone</Label>
-              <Input
-                id="custPhone"
-                value={form.phone}
-                onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
-              />
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <Label htmlFor="custAddr">Address</Label>
-              <Input
-                id="custAddr"
-                value={form.addressLine1}
-                onChange={(e) => setForm((p) => ({ ...p, addressLine1: e.target.value }))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="custCity">City</Label>
-              <Input
-                id="custCity"
-                value={form.city}
-                onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
-              />
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <Label htmlFor="custLat">Latitude</Label>
-              <Input
-                id="custLat"
-                type="number"
-                step="any"
-                placeholder="19.0653"
-                value={form.latitude}
-                onChange={(e) => setForm((p) => ({ ...p, latitude: e.target.value }))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="custLng">Longitude</Label>
-              <Input
-                id="custLng"
-                type="number"
-                step="any"
-                placeholder="72.8681"
-                value={form.longitude}
-                onChange={(e) => setForm((p) => ({ ...p, longitude: e.target.value }))}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="custRadius">Geofence (m)</Label>
-              <Input
-                id="custRadius"
-                type="number"
-                min={25}
-                max={5000}
-                value={form.geofenceRadiusM}
-                onChange={(e) => setForm((p) => ({ ...p, geofenceRadiusM: e.target.value }))}
-              />
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" isLoading={saveMutation.isPending}>
-              {editingId ? 'Save Changes' : 'Create Customer'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={Boolean(selectedId)}
-        onClose={() => setSelectedId(null)}
-        variant="drawer"
-        title={detailQuery.data?.name ?? 'Customer Details'}
-        description={detailQuery.data?.companyName ?? 'Geolocation & operational history'}
-      >
-        {detailQuery.isLoading ? (
-          <DetailDrawerSkeleton showMap sections={2} />
-        ) : detailQuery.data ? (
-          <div className="space-y-5">
-            {detailQuery.data.latitude !== null &&
-            detailQuery.data.latitude !== undefined &&
-            detailQuery.data.longitude !== null &&
-            detailQuery.data.longitude !== undefined ? (
-              <SiteMapPreview
-                latitude={detailQuery.data.latitude}
-                longitude={detailQuery.data.longitude}
-                label={detailQuery.data.name}
-                geofenceRadiusM={detailQuery.data.geofenceRadiusM}
-              />
-            ) : (
-              <div className="rounded-lg border border-dashed border-border p-4 text-xs text-muted">
-                <MapPin className="mb-1 h-4 w-4" />
-                No coordinates configured for this customer yet. Edit to add latitude & longitude.
-              </div>
-            )}
-
-            <div className="space-y-2 rounded-lg border border-border p-3 text-xs">
-              <p className="font-semibold uppercase tracking-wider text-muted">Recent Assignments</p>
-              {detailQuery.data.assignments.length === 0 ? (
-                <p className="text-muted">No assignments linked to this customer.</p>
-              ) : (
-                <ul className="space-y-1.5">
-                  {detailQuery.data.assignments.map((a) => (
-                    <li key={a.id} className="flex items-center justify-between">
-                      <span className="font-medium text-foreground">{a.title}</span>
-                      <Badge variant="outline">{a.status}</Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-
-            <div className="space-y-2 rounded-lg border border-border p-3 text-xs">
-              <p className="font-semibold uppercase tracking-wider text-muted">Visit History</p>
-              {detailQuery.data.visits.length === 0 ? (
-                <p className="text-muted">No visits recorded for this customer yet.</p>
-              ) : (
-                <ul className="space-y-1.5">
-                  {detailQuery.data.visits.map((v) => (
-                    <li key={v.id} className="flex items-center justify-between">
-                      <span>
-                        {v.agent.firstName} {v.agent.lastName}
-                      </span>
-                      <Badge variant={v.verificationStatus === 'VERIFIED' ? 'success' : 'warning'}>
-                        {v.verificationStatus}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
-        ) : null}
-      </Modal>
+        />
+      ) : null}
     </div>
   );
 }

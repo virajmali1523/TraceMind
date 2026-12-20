@@ -186,6 +186,14 @@ export class AIExecutionContextService {
     return val === '1';
   }
 
+  async clearConversationCancellation(conversationId: string): Promise<void> {
+    if (typeof this.redisService.deleteFlag === 'function') {
+      await this.redisService.deleteFlag(`ai:cancel:conv:${conversationId}`);
+    } else {
+      await this.redisService.setFlag(`ai:cancel:conv:${conversationId}`, '0', 1);
+    }
+  }
+
   private getSigningSecret(): string {
     const nodeEnv = this.configService.get<string>('app.nodeEnv', 'development');
     const dedicated = this.configService.get<string>('intelligence.executionContextSecret');

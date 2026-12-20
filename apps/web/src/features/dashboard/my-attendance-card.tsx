@@ -81,6 +81,7 @@ export function MyAttendanceCard({ showHistoryLink = true }: { showHistoryLink?:
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['attendance', 'my-today'] }),
       queryClient.invalidateQueries({ queryKey: ['attendance'] }),
+      queryClient.invalidateQueries({ queryKey: ['analytics'] }),
     ]);
   }, [queryClient]);
 
@@ -166,8 +167,12 @@ export function MyAttendanceCard({ showHistoryLink = true }: { showHistoryLink?:
   const tz = today?.timezone ?? user?.organization?.timezone ?? 'UTC';
   const hasPunchedIn = Boolean(record?.punchInAt);
   const hasPunchedOut = Boolean(record?.punchOutAt);
+  const isStateStaleError = Boolean(todayQuery.isError && todayQuery.data);
   const isBusy =
-    geolocation.isAcquiring || punchInMutation.isPending || punchOutMutation.isPending;
+    geolocation.isAcquiring ||
+    punchInMutation.isPending ||
+    punchOutMutation.isPending ||
+    isStateStaleError;
 
   const statusLabel = record
     ? record.status
@@ -253,6 +258,12 @@ export function MyAttendanceCard({ showHistoryLink = true }: { showHistoryLink?:
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {isStateStaleError ? (
+          <InlineErrorBanner
+            message="Unable to verify current attendance state from the server. Refresh before punching."
+            onRetry={() => void todayQuery.refetch()}
+          />
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-lg border border-border bg-surface-subtle/40 p-3">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
@@ -297,7 +308,7 @@ export function MyAttendanceCard({ showHistoryLink = true }: { showHistoryLink?:
               {record?.totalMinutes !== null && record?.totalMinutes !== undefined
                 ? formatShiftDuration(record.totalMinutes)
                 : openMinutes !== null
-                  ? `${formatShiftDuration(openMinutes)} (active)`
+                  ? `${formatShiftDuration(openMinutes)} elapsed (open)`
                   : '—'}
             </p>
           </div>

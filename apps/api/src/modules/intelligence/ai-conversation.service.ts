@@ -272,6 +272,10 @@ export class AIConversationService {
       actor.organizationId,
     );
 
+    if (typeof this.executionContextService.clearConversationCancellation === 'function') {
+      await this.executionContextService.clearConversationCancellation(conv.id);
+    }
+
     let assistantMsgId = '';
     try {
       await this.usageQuota?.enforceTokenQuota(actor.organizationId);
@@ -444,6 +448,10 @@ export class AIConversationService {
       actor.id,
       actor.organizationId,
     );
+
+    if (typeof this.executionContextService.clearConversationCancellation === 'function') {
+      await this.executionContextService.clearConversationCancellation(conv.id);
+    }
 
     const abortController = new AbortController();
     this.activeAbortControllers.set(conv.id, abortController);
@@ -778,6 +786,11 @@ export class AIConversationService {
       actor.organizationId,
     );
 
+    if (typeof this.executionContextService.clearConversationCancellation === 'function') {
+      await this.executionContextService.clearConversationCancellation(conv.id);
+    }
+
+    let regenMsgId = '';
     try {
       const regenMsg = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
         db.aIMessage.create({
@@ -790,6 +803,7 @@ export class AIConversationService {
           },
         }),
       );
+      regenMsgId = regenMsg.id;
 
       const { history, summaryText } = await this.loadBoundedContext(actor, conv, previousUserMsg.id);
       const { token } = this.executionContextService.createContextToken({
@@ -881,6 +895,20 @@ export class AIConversationService {
       );
 
       return { assistantMessage: this.toMessageRecord(completed) };
+    } catch (error) {
+      if (regenMsgId) {
+        await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
+          db.aIMessage.update({
+            where: { id: regenMsgId },
+            data: {
+              status: AIMessageStatus.FAILED,
+              content: 'Regeneration failed unexpectedly.',
+              errorCode: 'AI_INTERNAL_ERROR',
+            },
+          }),
+        );
+      }
+      throw error;
     } finally {
       await releaseQuota();
       await releaseLock();
@@ -965,8 +993,22 @@ export class AIConversationService {
         throw new ForbiddenException('Employee filter is outside your assigned teams.');
       }
     }
-    if (clean.preset === 'custom' && (!clean.startDate || !clean.endDate)) {
-      throw new BadRequestException('Both startDate and endDate are required when preset is custom');
+    if (clean.preset === 'custom') {
+      if (!clean.startDate || !clean.endDate) {
+        throw new BadRequestException('Both startDate and endDate are required when preset is custom');
+      }
+      const startKey = clean.startDate.slice(0, 10);
+      const endKey = clean.endDate.slice(0, 10);
+      if (startKey > endKey) {
+        throw new BadRequestException('startDate cannot be later than endDate');
+      }
+      const spanDays =
+        Math.floor(
+          (Date.parse(`${endKey}T00:00:00Z`) - Date.parse(`${startKey}T00:00:00Z`)) / 86_400_000,
+        ) + 1;
+      if (spanDays > 366) {
+        throw new BadRequestException('Custom date range cannot exceed 366 days');
+      }
     }
     return clean;
   }

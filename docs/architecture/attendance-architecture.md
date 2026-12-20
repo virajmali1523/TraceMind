@@ -39,7 +39,7 @@ TraceMind reuses the single `Attendance` model (`attendance` table) for both `FI
 Implemented in [apps/api/src/modules/attendance/attendance.module.ts](../../apps/api/src/modules/attendance/attendance.module.ts), [attendance.service.ts](../../apps/api/src/modules/attendance/attendance.service.ts), and [dto/attendance.dto.ts](../../apps/api/src/modules/attendance/dto/attendance.dto.ts):
 
 1. **Endpoints**:
-   - `GET /api/v1/attendance`: Role-scoped listing supporting `scope=self|team|all` (`TEAM_LEADER`), `role=TEAM_LEADER|FIELD_AGENT` (`ORGANIZATION_ADMIN`), `teamId`, `userId`, `status`, `startDate`, `endDate`, and `search`.
+   - `GET /api/v1/attendance`: Role-scoped listing supporting `scope=self|team|all` (`TEAM_LEADER`), `role=TEAM_LEADER|FIELD_AGENT` (`ORGANIZATION_ADMIN`), `teamId`, `userId`, `status`, `startDate`, `endDate`, `incompleteOnly`, `sortBy` (`attendanceDate` | `punchInAt` | `totalMinutes`), and `search` (`startDate > endDate` rejected with `400`).
    - `GET /api/v1/attendance/me/today`: Returns today's attendance state for the authenticated `TEAM_LEADER` or `FIELD_AGENT` using the organization's configured timezone (`formatDateKeyInTimezone`).
    - `GET /api/v1/attendance/:id`: Role-scoped detail view (allows `TEAM_LEADER` self record OR assigned team Field Agent records only).
    - `POST /api/v1/attendance/punch-in` & `POST /api/v1/attendance/punch-out`: Uses authenticated `actor.id`; rejects arbitrary `userId` (`forbidNonWhitelisted`), checks active user & active organization status in PostgreSQL, enforces `TEAM_LEADER` on `web` and `FIELD_AGENT` on `mobile`.
@@ -48,7 +48,7 @@ Implemented in [apps/api/src/modules/attendance/attendance.module.ts](../../apps
    - Attendance date key (`attendanceDate`) and `LATE` threshold (`localHour > org.workdayStartHour`) are evaluated in the organization's configured `timezone`.
    - Shifts under `240` minutes (`< 4 hours`) transition `status` to `HALF_DAY` upon punch-out.
 3. **Concurrency Protection**:
-   - Transactions + PostgreSQL `@@unique([organizationId, userId, attendanceDate])` (`P2002` mapped to `409 ConflictException`) prevent duplicate daily punch-ins under concurrent requests.
+   - Transactions + PostgreSQL `@@unique([organizationId, userId, attendanceDate])` (`P2002` mapped to `409 ConflictException`) prevent duplicate daily punch-ins under concurrent requests, and `punchOut` claims `updateMany({ where: { id, punchOutAt: null } })` atomically so concurrent punch-out requests return `409 ConflictException` without duplicate audit events.
 4. **Known Overnight Shift Limitation**:
    - `Attendance` indexes one row per `(organizationId, userId, attendanceDate)` in the organization timezone without a dedicated shift-schedule engine; therefore shifts crossing local midnight are treated as separate calendar dates until a future shift-schedule module is introduced.
 
@@ -60,8 +60,8 @@ Implemented in [apps/api/src/modules/attendance/attendance.module.ts](../../apps
 - **Validation & Failure Handling**: Rejects unsupported browsers, non-HTTPS contexts (outside localhost), permission denial (`PERMISSION_DENIED`), unavailable positions (`POSITION_UNAVAILABLE`), timeouts (`TIMEOUT`), and invalid coordinates/accuracy with explicit retry UI and zero fabricated fallback / IP location.
 - **Limitation Disclosure**: Both UI and docs explicitly disclose that single-point browser geolocation is approximate and does not guarantee physical site presence or prevent client spoofing.
 - **Frontend Screens**:
-  - Team Leader Dashboard [team-leader-dashboard.tsx](../../apps/web/src/features/dashboard/team-leader-dashboard.tsx) embeds [MyAttendanceCard](../../apps/web/src/features/dashboard/my-attendance-card.tsx) (`Today` status, times, coordinates/accuracy, duration, location state, retry error, and link to `/attendance?view=self`).
-  - [AttendancePage](../../apps/web/src/app/(dashboard)/attendance/page.tsx) separates `Team Attendance` (`scope=team`) and `My Attendance` (`scope=self`) for Team Leaders, and provides Organization Admins with a `role` filter (`All Eligible Employees`, `Team Leaders`, `Field Agents`) and role badges.
+  - Team Leader Dashboard [team-leader-dashboard.tsx](../../apps/web/src/features/dashboard/team-leader-dashboard.tsx) embeds [MyAttendanceCard](../../apps/web/src/features/dashboard/my-attendance-card.tsx) (`Today` status, times, coordinates/accuracy, elapsed open timer vs finalized duration, location state, retry error, stale-refresh protection, and link to `/attendance?view=self`).
+  - [AttendancePage](../../apps/web/src/app/(dashboard)/attendance/page.tsx) separates `Team Attendance` (`scope=team`) and `My Attendance` (`scope=self`) for Team Leaders, consumes `/api/v1/analytics/attendance` KPIs (distinct from `My Attendance`), exposes org-timezone daily/historical presets, collapsible mobile filters, searchable employee filtering, and [AttendanceDetailDrawer](../../apps/web/src/features/attendance/attendance-detail-drawer.tsx) + [AttendanceLocationMap](../../apps/web/src/features/attendance/attendance-location-map.tsx) (dual markers without route lines).
 
 ---
 

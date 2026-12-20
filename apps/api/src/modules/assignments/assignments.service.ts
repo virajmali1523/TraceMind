@@ -33,48 +33,76 @@ export class AssignmentsService {
     const organizationId = this.scopeService.requireOrganizationId(actor);
     const skip = (query.page - 1) * query.limit;
 
-    let scopeFilter: Record<string, unknown> = {};
+    const andClauses: Array<Record<string, unknown>> = [];
+
     if (actor.role === SystemRole.TEAM_LEADER) {
       const scope = await this.scopeService.getTeamLeaderScope(actor);
-      scopeFilter = {
+      andClauses.push({
         OR: [
           { teamId: { in: scope.teamIds } },
           { assigneeId: { in: scope.employeeIds } },
         ],
-      };
+      });
     } else if (actor.role === SystemRole.FIELD_AGENT) {
-      scopeFilter = { assigneeId: actor.id };
+      andClauses.push({ assigneeId: actor.id });
+    }
+
+    if (query.status) {
+      andClauses.push({ status: query.status });
+    }
+    if (query.priority) {
+      andClauses.push({ priority: query.priority });
+    }
+    if (query.assigneeId && actor.role !== SystemRole.FIELD_AGENT) {
+      andClauses.push({ assigneeId: query.assigneeId });
+    }
+    if (query.teamId && actor.role !== SystemRole.FIELD_AGENT) {
+      andClauses.push({ teamId: query.teamId });
+    }
+    if (query.customerId) {
+      andClauses.push({ customerId: query.customerId });
+    }
+    if (query.overdue === true) {
+      andClauses.push({
+        dueAt: { lt: new Date() },
+        status: {
+          in: [
+            AssignmentStatus.PENDING,
+            AssignmentStatus.ASSIGNED,
+            AssignmentStatus.IN_PROGRESS,
+          ],
+        },
+      });
+    }
+    if (query.search?.trim()) {
+      const term = query.search.trim();
+      andClauses.push({
+        OR: [
+          { title: { contains: term, mode: 'insensitive' as const } },
+          { customer: { name: { contains: term, mode: 'insensitive' as const } } },
+          { assignee: { firstName: { contains: term, mode: 'insensitive' as const } } },
+          { assignee: { lastName: { contains: term, mode: 'insensitive' as const } } },
+        ],
+      });
     }
 
     const where = {
       organizationId,
       deletedAt: null,
-      ...scopeFilter,
-      ...(query.status ? { status: query.status } : {}),
-      ...(query.priority ? { priority: query.priority } : {}),
-      ...(query.assigneeId && actor.role === SystemRole.ORGANIZATION_ADMIN
-        ? { assigneeId: query.assigneeId }
-        : {}),
-      ...(query.search
-        ? {
-            OR: [
-              { title: { contains: query.search, mode: 'insensitive' as const } },
-              {
-                customer: {
-                  name: { contains: query.search, mode: 'insensitive' as const },
-                },
-              },
-            ],
-          }
-        : {}),
+      ...(andClauses.length > 0 ? { AND: andClauses } : {}),
     };
+
+    const orderBy =
+      query.sortBy === 'dueAt'
+        ? [{ dueAt: query.sortOrder }, { createdAt: query.sortOrder }]
+        : { createdAt: query.sortOrder };
 
     const [items, total] = await Promise.all([
       this.prisma.assignment.findMany({
         where,
         skip,
         take: query.limit,
-        orderBy: { createdAt: query.sortOrder },
+        orderBy,
         include: {
           customer: {
             select: { id: true, name: true, city: true, addressLine1: true },
@@ -102,6 +130,9 @@ export class AssignmentsService {
   }
 
   async findOne(actor: AuthenticatedUser, id: string) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access client organization assignments');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const assignment = await this.prisma.assignment.findFirst({
@@ -281,6 +312,21 @@ export class AssignmentsService {
       }
     }
 
+    if (dto.teamId) {
+      const team = await this.prisma.team.findFirst({
+        where: { id: dto.teamId, organizationId, deletedAt: null },
+        select: { id: true, leaderId: true },
+      });
+      if (!team) {
+        throw new BadRequestException('Team not found in your organization');
+      }
+      if (actor.role === SystemRole.TEAM_LEADER && team.leaderId !== actor.id) {
+        throw new ForbiddenException(
+          'Team Leaders can only update assignments within their own team',
+        );
+      }
+    }
+
     if (dto.assigneeId) {
       const employee = await this.prisma.user.findFirst({
         where: { id: dto.assigneeId, organizationId, deletedAt: null },
@@ -317,8 +363,10 @@ export class AssignmentsService {
         ...(dto.dueAt !== undefined ? { dueAt: dto.dueAt ? new Date(dto.dueAt) : null } : {}),
       },
       include: {
-        customer: { select: { id: true, name: true, city: true } },
-        assignee: { select: { id: true, firstName: true, lastName: true, email: true } },
+        customer: { select: { id: true, name: true, city: true, addressLine1: true } },
+        assignee: {
+          select: { id: true, firstName: true, lastName: true, email: true, employeeCode: true },
+        },
         team: { select: { id: true, name: true } },
       },
     });
@@ -354,6 +402,13 @@ export class AssignmentsService {
       );
     }
 
+    if (
+      actor.role === SystemRole.FIELD_AGENT &&
+      existing.status === AssignmentStatus.CANCELLED
+    ) {
+      throw new BadRequestException('Cannot transition a cancelled assignment');
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const record = await tx.assignment.update({
         where: { id },
@@ -362,8 +417,11 @@ export class AssignmentsService {
           completedAt: status === AssignmentStatus.COMPLETED ? new Date() : null,
         },
         include: {
-          customer: { select: { id: true, name: true } },
-          assignee: { select: { id: true, firstName: true, lastName: true } },
+          customer: { select: { id: true, name: true, city: true, addressLine1: true } },
+          assignee: {
+            select: { id: true, firstName: true, lastName: true, email: true, employeeCode: true },
+          },
+          team: { select: { id: true, name: true } },
         },
       });
 

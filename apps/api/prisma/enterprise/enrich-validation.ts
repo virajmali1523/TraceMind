@@ -219,26 +219,42 @@ export async function validateEnrichmentDataset(
     details: `${reportFiles.length - missingReports}/${reportFiles.length} report exports present & size-matched on disk`,
   });
 
-  // 6. Status & Lifecycle Completeness Verification
-  const [anomDismissed, anomRevCount, recDismissed, schedBriefCount, schedRepCount, ruleCfgCount] =
-    await Promise.all([
-      prisma.operationalAnomaly.count({ where: { status: 'DISMISSED' } }),
-      prisma.anomalyReviewEvent.count(),
-      prisma.operationalRecommendation.count({ where: { status: 'DISMISSED' } }),
-      prisma.aIBriefingSchedule.count(),
-      prisma.intelligenceReportSchedule.count(),
-      prisma.anomalyRuleConfiguration.count(),
-    ]);
+  // 6. Permanent Review Audit Invariants & Seed Schedule Completeness Verification
+  const [
+    anomDismissed,
+    anomRevCount,
+    recRevDismissed,
+    recRevTotal,
+    recDismissedCurrent,
+    schedBriefCount,
+    schedRepCount,
+    ruleCfgCount,
+  ] = await Promise.all([
+    prisma.operationalAnomaly.count({ where: { status: 'DISMISSED' } }),
+    prisma.anomalyReviewEvent.count(),
+    prisma.recommendationReviewEvent.count({ where: { newStatus: 'DISMISSED' } }),
+    prisma.recommendationReviewEvent.count(),
+    prisma.operationalRecommendation.count({ where: { status: 'DISMISSED' } }),
+    prisma.aIBriefingSchedule.count(),
+    prisma.intelligenceReportSchedule.count(),
+    prisma.anomalyRuleConfiguration.count(),
+  ]);
   checks.push({
-    name: 'lifecycle_and_schedule_completeness',
+    name: 'lifecycle_audit_and_schedule_invariants',
     passed:
       anomDismissed > 0 &&
       anomRevCount > 0 &&
-      recDismissed > 0 &&
+      recRevDismissed > 0 &&
+      recRevTotal > 0 &&
       schedBriefCount > 0 &&
       schedRepCount > 0 &&
       ruleCfgCount > 0,
-    details: `anomDismissed=${anomDismissed}, anomReviewEvents=${anomRevCount}, recDismissed=${recDismissed}, briefSchedules=${schedBriefCount}, reportSchedules=${schedRepCount}, ruleConfigs=${ruleCfgCount}`,
+    details: `anomDismissed=${anomDismissed}, anomReviewEvents=${anomRevCount}, recDismissedAuditEvents=${recRevDismissed}, recReviewEvents=${recRevTotal}, briefSchedules=${schedBriefCount}, reportSchedules=${schedRepCount}, ruleConfigs=${ruleCfgCount}`,
+  });
+  checks.push({
+    name: 'point_in_time_dismissed_recommendation_coverage',
+    passed: recDismissedCurrent > 0,
+    details: `activeDismissedRecommendations=${recDismissedCurrent} (human DISMISSED states preserved across scheduler ticks)`,
   });
 
   // 7. Team Leader Historical Attendance Coverage & Non-Location Verification

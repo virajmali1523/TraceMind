@@ -47,10 +47,17 @@ export class AnalyticsService {
       );
     }
 
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
-
     const organizationId = this.scopeService.requireOrganizationId(actor);
+    const orgRow = await this.prisma.organization.findFirst({
+      where: { id: organizationId, deletedAt: null },
+      select: { timezone: true },
+    });
+    const todayWindow = resolveAnalyticsDateWindow({
+      preset: 'today',
+      timezone: orgRow?.timezone ?? 'UTC',
+      timezoneScope: 'ORGANIZATION',
+    });
+    const todayStart = todayWindow.startUtc;
 
     if (actor.role === SystemRole.TEAM_LEADER) {
       const teamScope = await this.scopeService.getTeamLeaderScope(actor);
@@ -402,29 +409,39 @@ export class AnalyticsService {
       (v) => v.status === VisitStatus.CHECKED_OUT,
     ).length;
 
-    const calcVerificationRate = (rows: Array<{ status: string; verificationStatus: string }>) => {
+    const calcVerificationRate = (
+      rows: Array<{ status: string; verificationStatus: string }>,
+    ): number | null => {
       const eligible = rows.filter(
         (v) => v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT,
       );
-      if (eligible.length === 0) return 0;
+      if (eligible.length === 0) return null;
       const verified = eligible.filter(
         (v) => v.verificationStatus === VisitVerificationStatus.VERIFIED,
       ).length;
       return Math.round((verified / eligible.length) * 1000) / 10;
     };
 
-    const currVerificationRate = calcVerificationRate(currVisits);
+    const currVerificationEligible = currVisits.filter(
+      (v) => v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT,
+    ).length;
+    const currVerificationRateValue = calcVerificationRate(currVisits);
+    const currVerificationRate = currVerificationRateValue ?? 0;
     const prevVerificationRate =
       prevVisits.length > 0 ? calcVerificationRate(prevVisits) : null;
 
-    const calcAssignmentCompletionRate = (rows: Array<{ status: string }>) => {
+    const calcAssignmentCompletionRate = (rows: Array<{ status: string }>): number | null => {
       const nonCancelled = rows.filter((a) => a.status !== AssignmentStatus.CANCELLED);
-      if (nonCancelled.length === 0) return 0;
+      if (nonCancelled.length === 0) return null;
       const done = nonCancelled.filter((a) => a.status === AssignmentStatus.COMPLETED).length;
       return Math.round((done / nonCancelled.length) * 1000) / 10;
     };
 
-    const currAssignmentRate = calcAssignmentCompletionRate(currAssignments);
+    const currAssignmentEligible = currAssignments.filter(
+      (a) => a.status !== AssignmentStatus.CANCELLED,
+    ).length;
+    const currAssignmentRateValue = calcAssignmentCompletionRate(currAssignments);
+    const currAssignmentRate = currAssignmentRateValue ?? 0;
     const prevAssignmentRate =
       prevAssignments.length > 0 ? calcAssignmentCompletionRate(prevAssignments) : null;
 
@@ -505,6 +522,14 @@ export class AnalyticsService {
         timezone: window.timezone,
         timezoneScope: window.timezoneScope,
         dayCount: window.dayCount,
+      },
+      attendanceScope: 'FIELD_AGENT' as const,
+      denominators: {
+        attendanceRecorded: currAttendance.length,
+        visitTotal: currVisits.length,
+        visitEligibleForVerification: currVerificationEligible,
+        assignmentTotal: currAssignments.length,
+        assignmentEligible: currAssignmentEligible,
       },
       kpis: {
         totalEmployees: buildKpiComparison(totalEmployees, null),
@@ -697,8 +722,9 @@ export class AnalyticsService {
         timezone: window.timezone,
         dayCount: window.dayCount,
       },
+      attendanceScope: 'FIELD_AGENT' as const,
       semanticsNote:
-        'Missing attendance records are tracked separately from explicitly recorded ABSENT entries because holiday calendars and leave schedules are not yet configured.',
+        'Field Agent attendance only (Team Leader self-attendance is excluded to preserve operational denominators). Missing attendance records are tracked separately from explicitly recorded ABSENT entries because holiday calendars and leave schedules are not yet configured.',
       metrics: {
         totalRecorded: records.length,
         presentRecords,
@@ -735,6 +761,7 @@ export class AnalyticsService {
           status: true,
           verificationStatus: true,
           isWithinGeofence: true,
+          distanceFromSiteM: true,
           checkInLat: true,
           checkInLng: true,
           checkedInAt: true,
@@ -752,7 +779,13 @@ export class AnalyticsService {
             },
           },
           customer: {
-            select: { id: true, name: true, city: true },
+            select: {
+              id: true,
+              name: true,
+              city: true,
+              latitude: true,
+              longitude: true,
+            },
           },
         },
       }),
@@ -783,9 +816,23 @@ export class AnalyticsService {
       (v) => v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT,
     );
     const geofenceEvaluated = geofenceEligible.filter(
-      (v) => v.checkInLat !== null && v.checkInLng !== null,
+      (v) => v.distanceFromSiteM !== null && v.distanceFromSiteM !== undefined,
     );
     const withinGeofenceCount = geofenceEvaluated.filter((v) => v.isWithinGeofence).length;
+    const geofenceOutsideCount = geofenceEvaluated.length - withinGeofenceCount;
+    const geofenceNotEvaluatedCount = geofenceEligible.length - geofenceEvaluated.length;
+    const geofenceNoCustomerCoordsCount = geofenceEligible.filter(
+      (v) =>
+        (v.distanceFromSiteM === null || v.distanceFromSiteM === undefined) &&
+        v.checkInLat !== null &&
+        v.checkInLng !== null &&
+        (v.customer?.latitude === null || v.customer?.latitude === undefined),
+    ).length;
+    const geofenceNoCheckInCoordsCount = geofenceEligible.filter(
+      (v) =>
+        (v.distanceFromSiteM === null || v.distanceFromSiteM === undefined) &&
+        (v.checkInLat === null || v.checkInLng === null),
+    ).length;
     const geofenceComplianceRate =
       geofenceEvaluated.length > 0
         ? Math.round((withinGeofenceCount / geofenceEvaluated.length) * 1000) / 10
@@ -862,7 +909,9 @@ export class AnalyticsService {
       if (v.status === VisitStatus.CHECKED_OUT) row.completedVisits += 1;
       if (v.verificationStatus === VisitVerificationStatus.VERIFIED) row.verifiedVisits += 1;
       if (v.verificationStatus === VisitVerificationStatus.FLAGGED) row.flaggedVisits += 1;
-      if (v.isWithinGeofence) row.withinGeofence += 1;
+      if (v.distanceFromSiteM !== null && v.distanceFromSiteM !== undefined && v.isWithinGeofence) {
+        row.withinGeofence += 1;
+      }
       empMap.set(v.agentId, row);
     }
 
@@ -884,10 +933,17 @@ export class AnalyticsService {
         rejectedVisits,
         pendingVerification,
         withinGeofenceCount,
+        geofenceOutsideCount,
+        geofenceEvaluatedCount: geofenceEvaluated.length,
+        geofenceNotEvaluatedCount,
+        geofenceNoCustomerCoordsCount,
+        geofenceNoCheckInCoordsCount,
         geofenceComplianceRate,
         avgCompletedDurationMinutes,
         visitCompletionRate,
         visitVerificationRate,
+        activeOutcomeDenominator,
+        verificationEligibleDenominator: geofenceEligible.length,
       },
       dailyTrend: Array.from(dailyMap.values()),
       statusDistribution: [
@@ -1143,6 +1199,9 @@ export class AnalyticsService {
       const completedVisits = empVisits.filter(
         (v) => v.status === VisitStatus.CHECKED_OUT,
       ).length;
+      const empEligibleVisits = empVisits.filter(
+        (v) => v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT,
+      );
       const verifiedVisits = empVisits.filter(
         (v) => v.verificationStatus === VisitVerificationStatus.VERIFIED,
       ).length;
@@ -1182,8 +1241,8 @@ export class AnalyticsService {
         completedVisits,
         verifiedVisits,
         verificationRate:
-          empVisits.length > 0
-            ? Math.round((verifiedVisits / empVisits.length) * 1000) / 10
+          empEligibleVisits.length > 0
+            ? Math.round((verifiedVisits / empEligibleVisits.length) * 1000) / 10
             : 0,
         avgVisitMinutes,
         totalAssignments: empAsn.length,
@@ -1418,6 +1477,7 @@ export class AnalyticsService {
         activeOrganizations: orgs.filter((o) => o.isActive).length,
         suspendedOrganizations: orgs.filter((o) => !o.isActive).length,
         totalUsers: users.length,
+        totalSuperAdmins: superAdminsCount,
         totalOrgAdmins,
         totalTeamLeaders,
         totalEmployees,
@@ -1849,6 +1909,9 @@ export class AnalyticsService {
       const tCompletedVisits = tVisits.filter(
         (v) => v.status === VisitStatus.CHECKED_OUT,
       ).length;
+      const tEligibleVisits = tVisits.filter(
+        (v) => v.status === VisitStatus.CHECKED_IN || v.status === VisitStatus.CHECKED_OUT,
+      );
       const tVerifiedVisits = tVisits.filter(
         (v) => v.verificationStatus === VisitVerificationStatus.VERIFIED,
       ).length;
@@ -1872,7 +1935,9 @@ export class AnalyticsService {
           tAtt.length > 0 ? Math.round((tAttended / tAtt.length) * 1000) / 10 : 0,
         completedVisits: tCompletedVisits,
         visitVerificationRate:
-          tVisits.length > 0 ? Math.round((tVerifiedVisits / tVisits.length) * 1000) / 10 : 0,
+          tEligibleVisits.length > 0
+            ? Math.round((tVerifiedVisits / tEligibleVisits.length) * 1000) / 10
+            : 0,
         assignmentCompletionRate:
           tAsn.length > 0 ? Math.round((tCompletedAsn / tAsn.length) * 1000) / 10 : 0,
       };

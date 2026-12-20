@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -14,6 +15,7 @@ import {
 import { AuthorizationScopeService } from '@/common/auth/authorization-scope.service';
 import { StorageService } from '@/common/storage/storage.service';
 import { PrismaService } from '@/database/prisma.service';
+import { localBoundaryToUtc, sanitizeTimezone } from '@/modules/analytics/analytics-date.util';
 import { AuditService } from '@/modules/audit/audit.service';
 import { GeofencingService } from '@/modules/geofencing/geofencing.module';
 import { OperationsGateway } from '@/modules/gps/operations.gateway';
@@ -74,12 +76,40 @@ export class VisitsService {
       scopedAgentIds = [query.agentId];
     }
 
-    const createdAtFilter: Prisma.DateTimeFilter = {};
-    if (query.startDate) {
-      createdAtFilter.gte = new Date(`${query.startDate.slice(0, 10)}T00:00:00.000Z`);
+    const orgRow = await this.prisma.organization?.findFirst?.({
+      where: { id: targetOrgId, deletedAt: null },
+      select: { timezone: true },
+    });
+    const tz = sanitizeTimezone(orgRow?.timezone);
+
+    const startKey = query.startDate?.slice(0, 10);
+    const endKey = query.endDate?.slice(0, 10);
+    if (startKey && endKey && startKey > endKey) {
+      throw new BadRequestException('startDate cannot be after endDate');
     }
-    if (query.endDate) {
-      createdAtFilter.lte = new Date(`${query.endDate.slice(0, 10)}T23:59:59.999Z`);
+
+    const createdAtFilter: Prisma.DateTimeFilter = {};
+    if (startKey) {
+      createdAtFilter.gte = localBoundaryToUtc(startKey, tz, false);
+    }
+    if (endKey) {
+      createdAtFilter.lte = localBoundaryToUtc(endKey, tz, true);
+    }
+
+    const andClauses: Prisma.VisitWhereInput[] = [];
+    if (query.incompleteOnly) {
+      andClauses.push({
+        status: VisitStatus.CHECKED_IN,
+        checkedInAt: { not: null },
+        checkedOutAt: null,
+      });
+    }
+    if (query.geofenceStatus === 'WITHIN') {
+      andClauses.push({ isWithinGeofence: true, distanceFromSiteM: { not: null } });
+    } else if (query.geofenceStatus === 'OUTSIDE') {
+      andClauses.push({ isWithinGeofence: false, distanceFromSiteM: { not: null } });
+    } else if (query.geofenceStatus === 'NOT_EVALUATED') {
+      andClauses.push({ distanceFromSiteM: null });
     }
 
     const where: Prisma.VisitWhereInput = {
@@ -91,7 +121,8 @@ export class VisitsService {
         ? { verificationStatus: query.verificationStatus }
         : {}),
       ...(query.customerId ? { customerId: query.customerId } : {}),
-      ...(query.startDate || query.endDate ? { createdAt: createdAtFilter } : {}),
+      ...(startKey || endKey ? { createdAt: createdAtFilter } : {}),
+      ...(andClauses.length > 0 ? { AND: andClauses } : {}),
       ...(query.search
         ? {
             OR: [
@@ -104,14 +135,19 @@ export class VisitsService {
         : {}),
     };
 
+    const sortField =
+      query.sortBy === 'checkedInAt' || query.sortBy === 'checkedOutAt'
+        ? query.sortBy
+        : 'createdAt';
+
     const [items, total] = await Promise.all([
       this.prisma.visit.findMany({
         where,
         skip,
         take: query.limit,
-        orderBy: { createdAt: query.sortOrder },
+        orderBy: { [sortField]: query.sortOrder },
         include: {
-          organization: { select: { id: true, name: true, slug: true } },
+          organization: { select: { id: true, name: true, slug: true, timezone: true } },
           customer: {
             select: {
               id: true,
@@ -171,7 +207,7 @@ export class VisitsService {
         organizationId,
       },
       include: {
-        organization: { select: { id: true, name: true, slug: true } },
+        organization: { select: { id: true, name: true, slug: true, timezone: true } },
         customer: {
           select: {
             id: true,
@@ -231,10 +267,37 @@ export class VisitsService {
     }
 
     await this.assertCanAccessVisit(actor, visit);
-    return visit;
+
+    const reviewHistory =
+      (await this.prisma.auditLog?.findMany?.({
+        where: {
+          organizationId,
+          resourceType: 'Visit',
+          resourceId: id,
+          action: { in: ['visit.verified', 'visit.flagged', 'visit.rejected'] },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: {
+          id: true,
+          action: true,
+          createdAt: true,
+          beforeState: true,
+          afterState: true,
+          actor: { select: { id: true, firstName: true, lastName: true, email: true } },
+        },
+      })) ?? [];
+
+    return {
+      ...visit,
+      reviewHistory,
+    };
   }
 
   async checkIn(actor: AuthenticatedUser, dto: VisitCheckInDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot perform visit check-in');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const [customer, org] = await Promise.all([
@@ -354,6 +417,9 @@ export class VisitsService {
   }
 
   async checkOut(actor: AuthenticatedUser, visitId: string, dto: VisitCheckOutDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot perform visit check-out');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const existing = await this.prisma.visit.findFirst({
@@ -438,6 +504,9 @@ export class VisitsService {
     visitId: string,
     dto: UploadVisitEvidenceDto,
   ) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot upload visit evidence');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const visit = await this.prisma.visit.findFirst({
@@ -541,6 +610,9 @@ export class VisitsService {
   }
 
   async review(actor: AuthenticatedUser, visitId: string, dto: ReviewVisitDto) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot review organization customer visits');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
 
     const visit = await this.prisma.visit.findFirst({
@@ -565,31 +637,68 @@ export class VisitsService {
       );
     }
 
+    const normalizedNotes = dto.reviewNotes?.trim() || null;
+
     if (
       (dto.verificationStatus === VisitVerificationStatus.FLAGGED ||
         dto.verificationStatus === VisitVerificationStatus.REJECTED) &&
-      !dto.reviewNotes?.trim()
+      !normalizedNotes
     ) {
       throw new BadRequestException(
         'Review notes are required when flagging or rejecting a visit',
       );
     }
 
+    if (
+      dto.expectedVerificationStatus !== undefined &&
+      visit.verificationStatus !== dto.expectedVerificationStatus
+    ) {
+      throw new ConflictException(
+        `Visit verification status has changed to ${visit.verificationStatus} since you loaded it. Refresh and retry.`,
+      );
+    }
+
+    if (
+      visit.verificationStatus === dto.verificationStatus &&
+      (visit.reviewNotes?.trim() || null) === normalizedNotes
+    ) {
+      throw new ConflictException('Visit already has this verification status and review notes');
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
-      const saved = await tx.visit.update({
-        where: { id: visitId },
+      const atomic = await tx.visit.updateMany({
+        where: {
+          id: visitId,
+          organizationId,
+          deletedAt: null,
+          verificationStatus: visit.verificationStatus,
+        },
         data: {
           verificationStatus: dto.verificationStatus,
-          reviewNotes: dto.reviewNotes?.trim() ?? null,
+          reviewNotes: normalizedNotes,
           verifiedById: actor.id,
           verifiedAt: new Date(),
         },
+      });
+
+      if (atomic.count === 0) {
+        throw new ConflictException(
+          'Visit verification was concurrently updated by another reviewer. Refresh and retry.',
+        );
+      }
+
+      const saved = await tx.visit.findFirst({
+        where: { id: visitId, organizationId },
         include: {
           customer: { select: { id: true, name: true } },
           agent: { select: { id: true, firstName: true, lastName: true } },
           verifiedBy: { select: { id: true, firstName: true, lastName: true, email: true } },
         },
       });
+
+      if (!saved) {
+        throw new NotFoundException('Visit not found in current organization');
+      }
 
       await tx.activityEvent.create({
         data: {
@@ -625,7 +734,7 @@ export class VisitsService {
       beforeState: { verificationStatus: visit.verificationStatus },
       afterState: {
         verificationStatus: dto.verificationStatus,
-        reviewNotes: dto.reviewNotes?.trim() ?? null,
+        reviewNotes: normalizedNotes,
       },
     });
 
@@ -641,10 +750,11 @@ export class VisitsService {
     actor: AuthenticatedUser,
     visit: { agentId: string },
   ) {
-    if (
-      actor.role === SystemRole.SUPER_ADMIN ||
-      actor.role === SystemRole.ORGANIZATION_ADMIN
-    ) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access organization customer visits');
+    }
+
+    if (actor.role === SystemRole.ORGANIZATION_ADMIN) {
       return;
     }
 

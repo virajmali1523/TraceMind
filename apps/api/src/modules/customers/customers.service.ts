@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AuthenticatedUser, SystemRole } from '@tracemind/shared-types';
 import { AuthorizationScopeService } from '@/common/auth/authorization-scope.service';
 import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
@@ -24,6 +25,7 @@ export class CustomersService {
       throw new ForbiddenException('Platform owners cannot access client organization customer directories');
     }
     const organizationId = this.scopeService.requireOrganizationId(actor);
+    const { assignmentsWhere, visitsWhere } = await this.resolveOperationalRelationFilters(actor);
     const skip = (query.page - 1) * query.limit;
     const where = {
       organizationId,
@@ -65,8 +67,8 @@ export class CustomersService {
           updatedAt: true,
           _count: {
             select: {
-              assignments: { where: { deletedAt: null } },
-              visits: { where: { deletedAt: null } },
+              assignments: { where: assignmentsWhere },
+              visits: { where: visitsWhere },
             },
           },
         },
@@ -86,7 +88,11 @@ export class CustomersService {
   }
 
   async findOne(actor: AuthenticatedUser, id: string) {
+    if (actor.role === SystemRole.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform owners cannot access client organization customer details');
+    }
     const organizationId = this.scopeService.requireOrganizationId(actor);
+    const { assignmentsWhere, visitsWhere } = await this.resolveOperationalRelationFilters(actor);
 
     const customer = await this.prisma.customer.findFirst({
       where: { id, organizationId, deletedAt: null },
@@ -108,8 +114,14 @@ export class CustomersService {
         notes: true,
         createdAt: true,
         updatedAt: true,
+        _count: {
+          select: {
+            assignments: { where: assignmentsWhere },
+            visits: { where: visitsWhere },
+          },
+        },
         visits: {
-          where: { deletedAt: null },
+          where: visitsWhere,
           take: 10,
           orderBy: { createdAt: 'desc' },
           select: {
@@ -123,7 +135,7 @@ export class CustomersService {
           },
         },
         assignments: {
-          where: { deletedAt: null },
+          where: assignmentsWhere,
           take: 10,
           orderBy: { createdAt: 'desc' },
           select: {
@@ -327,5 +339,43 @@ export class CustomersService {
     if (hasLat !== hasLng) {
       throw new BadRequestException('Both latitude and longitude must be provided together');
     }
+  }
+
+  private async resolveOperationalRelationFilters(actor: AuthenticatedUser): Promise<{
+    assignmentsWhere: Prisma.AssignmentWhereInput;
+    visitsWhere: Prisma.VisitWhereInput;
+  }> {
+    if (actor.role === SystemRole.ORGANIZATION_ADMIN) {
+      return {
+        assignmentsWhere: { deletedAt: null },
+        visitsWhere: { deletedAt: null },
+      };
+    }
+
+    if (actor.role === SystemRole.TEAM_LEADER) {
+      const scope = await this.scopeService.getTeamLeaderScope(actor);
+      const teamClauses: Prisma.AssignmentWhereInput[] = [];
+      if (scope.teamIds.length > 0) {
+        teamClauses.push({ teamId: { in: scope.teamIds } });
+      }
+      if (scope.employeeIds.length > 0) {
+        teamClauses.push({ assigneeId: { in: scope.employeeIds } });
+      }
+
+      return {
+        assignmentsWhere:
+          teamClauses.length > 0 ? { deletedAt: null, OR: teamClauses } : { deletedAt: null, id: { in: [] } },
+        visitsWhere: {
+          deletedAt: null,
+          agentId: { in: scope.employeeIds },
+        },
+      };
+    }
+
+    // FIELD_AGENT mobile policy: shared org customer master data + strictly self-scoped tasks/visits
+    return {
+      assignmentsWhere: { deletedAt: null, assigneeId: actor.id },
+      visitsWhere: { deletedAt: null, agentId: actor.id },
+    };
   }
 }

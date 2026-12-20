@@ -129,6 +129,12 @@ export interface AIStructuredKpiItem {
   sublabel?: string;
 }
 
+export interface AIStructuredChartSeries {
+  dataKey: string;
+  label: string;
+  color?: string;
+}
+
 export type AIStructuredBlock =
   | {
       type: 'kpi_summary';
@@ -140,6 +146,19 @@ export type AIStructuredBlock =
       title: string;
       columns: string[];
       rows: Array<Array<string | number>>;
+    }
+  | {
+      type: 'summary' | 'recommendation';
+      title: string;
+      items: string[];
+    }
+  | {
+      type: 'chart';
+      chartType: 'bar' | 'line';
+      title: string;
+      xKey: string;
+      series: AIStructuredChartSeries[];
+      data: Array<Record<string, string | number>>;
     };
 
 export interface AIConversationSummary {
@@ -280,6 +299,9 @@ export interface AIBriefingKpiMetric {
   comparisonMode: 'relative_percent' | 'percentage_points' | 'none';
   direction: 'up' | 'down' | 'flat' | 'na';
   dataAvailability: 'available' | 'zero_records' | 'missing_baseline';
+  numerator?: number | null;
+  denominator?: number | null;
+  scopeNote?: string | null;
 }
 
 export interface AIBriefingPeriodComparisonItem {

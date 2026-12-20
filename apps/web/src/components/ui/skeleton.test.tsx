@@ -6,11 +6,22 @@ import { DataTable, type DataTableColumn } from './data-table';
 import { Skeleton, TextSkeleton } from './skeleton';
 import {
   AnalyticsSectionSkeleton,
+  AskTraceMindWorkspaceSkeleton,
+  AssignmentsPageSkeleton,
+  AttendancePageSkeleton,
+  BriefingDetailSkeleton,
+  BriefingHistorySkeleton,
+  BriefingScheduleSkeleton,
+  CustomersPageSkeleton,
   DashboardSkeleton,
   DetailDrawerSkeleton,
   HierarchySkeleton,
   IntelligenceWorkspaceSkeleton,
+  OperationalBriefingsWorkspaceSkeleton,
+  PlatformAnalyticsSkeleton,
   PlatformDirectorySkeleton,
+  VisitEvidenceSkeleton,
+  VisitsPageSkeleton,
   WorkforceDirectorySkeleton,
 } from './skeleton-presets';
 import { EmptyState, ErrorState } from './states';
@@ -36,7 +47,14 @@ test('Layout-matched skeleton presets mark loading regions with aria-busy withou
     <HierarchySkeleton key="hier" />,
     <DetailDrawerSkeleton key="drawer" showMap />,
     <AnalyticsSectionSkeleton key="analytics" hasTable />,
+    <PlatformAnalyticsSkeleton key="platform-analytics" />,
     <IntelligenceWorkspaceSkeleton key="chat" mode="chat" />,
+    <AskTraceMindWorkspaceSkeleton key="ask-chat" />,
+    <IntelligenceWorkspaceSkeleton key="briefings" mode="briefings" />,
+    <OperationalBriefingsWorkspaceSkeleton key="briefings-ws" />,
+    <BriefingHistorySkeleton key="briefing-hist" />,
+    <BriefingDetailSkeleton key="briefing-det" />,
+    <BriefingScheduleSkeleton key="briefing-sched" />,
     <IntelligenceWorkspaceSkeleton key="anomalies" mode="anomalies" />,
     <IntelligenceWorkspaceSkeleton key="reports" mode="reports" />,
     <PlatformDirectorySkeleton
@@ -45,6 +63,11 @@ test('Layout-matched skeleton presets mark loading regions with aria-busy withou
       headers={['Organization', 'Administered Scale', 'Tier', 'Created & TZ', 'Status', 'Actions']}
     />,
     <WorkforceDirectorySkeleton key="workforce" rows={6} showActions />,
+    <CustomersPageSkeleton key="customers" rows={6} />,
+    <AssignmentsPageSkeleton key="assignments" rows={6} />,
+    <AttendancePageSkeleton key="attendance" rows={6} showTabs showPersonalCard />,
+    <VisitsPageSkeleton key="visits" rows={6} />,
+    <VisitEvidenceSkeleton key="visit-evidence" />,
   ]) {
     const html = renderToStaticMarkup(node);
     assert.match(html, /aria-busy="true"/);

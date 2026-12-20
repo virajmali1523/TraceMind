@@ -89,11 +89,11 @@ function IntelligenceHubInner() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Intelligence workspaces"
-          className="inline-flex flex-wrap rounded-xl border border-border bg-surface p-1 shadow-xs"
+          className="flex w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-border bg-surface p-1 shadow-xs sm:w-auto"
         >
           {TABS.map((tab, idx) => {
             const Icon = tab.icon;
@@ -109,7 +109,7 @@ function IntelligenceHubInner() {
                 tabIndex={selected ? 0 : -1}
                 onClick={() => switchTab(tab.id)}
                 onKeyDown={(e) => onTabKeyDown(e, idx)}
-                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   selected
                     ? 'bg-primary text-white shadow-xs'
                     : 'text-muted hover:bg-surface-subtle hover:text-foreground'

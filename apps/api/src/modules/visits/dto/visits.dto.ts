@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsIn,
@@ -41,7 +43,7 @@ export class VisitsQueryDto extends PaginationQueryDto {
   @IsOptional()
   agentId?: string;
 
-  @ApiPropertyOptional({ description: 'Filter by team UUID (Org Admin / Super Admin)' })
+  @ApiPropertyOptional({ description: 'Filter by team UUID (Org Admin / Team Leader)' })
   @IsUUID()
   @IsOptional()
   teamId?: string;
@@ -51,7 +53,29 @@ export class VisitsQueryDto extends PaginationQueryDto {
   @IsOptional()
   customerId?: string;
 
-  @ApiPropertyOptional({ description: 'Filter by organization UUID (Super Admin only)' })
+  @ApiPropertyOptional({ description: 'Filter to incomplete open check-ins missing check-out' })
+  @Transform(({ value }) => value === true || value === 'true')
+  @IsBoolean()
+  @IsOptional()
+  incompleteOnly?: boolean;
+
+  @ApiPropertyOptional({
+    enum: ['WITHIN', 'OUTSIDE', 'NOT_EVALUATED'],
+    description: 'Filter by geofence evaluation outcome',
+  })
+  @IsIn(['WITHIN', 'OUTSIDE', 'NOT_EVALUATED'])
+  @IsOptional()
+  geofenceStatus?: 'WITHIN' | 'OUTSIDE' | 'NOT_EVALUATED';
+
+  @ApiPropertyOptional({
+    enum: ['createdAt', 'checkedInAt', 'checkedOutAt'],
+    default: 'createdAt',
+  })
+  @IsIn(['createdAt', 'checkedInAt', 'checkedOutAt'])
+  @IsOptional()
+  declare sortBy?: 'createdAt' | 'checkedInAt' | 'checkedOutAt';
+
+  @ApiPropertyOptional({ description: 'Deprecated organization filter (retained for validation compatibility)' })
   @IsUUID()
   @IsOptional()
   organizationId?: string;
@@ -162,4 +186,12 @@ export class ReviewVisitDto {
   @MaxLength(2000)
   @IsOptional()
   reviewNotes?: string;
+
+  @ApiPropertyOptional({
+    enum: VisitVerificationStatus,
+    description: 'Optional optimistic concurrency guard matching the currently viewed verification status',
+  })
+  @IsEnum(VisitVerificationStatus)
+  @IsOptional()
+  expectedVerificationStatus?: VisitVerificationStatus;
 }

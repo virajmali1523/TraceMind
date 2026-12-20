@@ -112,6 +112,10 @@ export class AIBriefingService {
       timezoneScope: targetScope.timezoneScope,
     });
 
+    const scopeQualifier =
+      actor.role === SystemRole.TEAM_LEADER && !targetScope.teamId
+        ? `tl:${actor.id}`
+        : undefined;
     const cacheKey = this.snapshotService.computeCacheKey({
       briefingType: dto.briefingType,
       scopeType: targetScope.scopeType,
@@ -120,6 +124,7 @@ export class AIBriefingService {
       periodStartKey: period.startDateKey,
       periodEndKey: period.endDateKey,
       timezone: period.timezone,
+      scopeQualifier,
     });
 
     if (!dto.forceRegenerate) {
@@ -228,6 +233,10 @@ export class AIBriefingService {
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
 
+    if (query.startDate && query.endDate && query.startDate.slice(0, 10) > query.endDate.slice(0, 10)) {
+      throw new BadRequestException('startDate cannot be after endDate.');
+    }
+
     if (
       actor.role !== SystemRole.SUPER_ADMIN &&
       query.organizationId &&
@@ -280,7 +289,34 @@ export class AIBriefingService {
           orderBy: [{ generatedAt: 'desc' }, { createdAt: 'desc' }],
           skip,
           take: limit,
-          include: {
+          select: {
+            id: true,
+            briefingType: true,
+            generationMode: true,
+            scopeType: true,
+            organizationId: true,
+            teamId: true,
+            requestedByUserId: true,
+            scheduleId: true,
+            periodStart: true,
+            periodEnd: true,
+            periodStartKey: true,
+            periodEndKey: true,
+            isPartialPeriod: true,
+            timezone: true,
+            title: true,
+            executiveSummary: true,
+            generationStatus: true,
+            isSystemFallback: true,
+            jobId: true,
+            provider: true,
+            model: true,
+            latencyMs: true,
+            errorCode: true,
+            errorMessage: true,
+            generatedAt: true,
+            createdAt: true,
+            updatedAt: true,
             organization: { select: { name: true } },
             team: { select: { name: true } },
           },
@@ -290,7 +326,16 @@ export class AIBriefingService {
     );
 
     return {
-      items: items.map((item) => this.toBriefingRecord(item)),
+      items: items.map((item) =>
+        this.toBriefingRecord({
+          ...item,
+          structuredContent: null,
+          metricSnapshot: null,
+          dataSources: null,
+          limitations: null,
+          tokenUsage: null,
+        }),
+      ),
       meta: {
         page,
         limit,
@@ -747,6 +792,10 @@ export class AIBriefingService {
           periodStartKey: period.startDateKey,
           periodEndKey: period.endDateKey,
           timezone: period.timezone,
+          scopeQualifier:
+            schedule.scopeType === 'TEAM' && !schedule.teamId
+              ? `tl:${schedule.ownerUserId}`
+              : undefined,
         });
 
         const scopeLabel = await this.resolveScopeLabel(

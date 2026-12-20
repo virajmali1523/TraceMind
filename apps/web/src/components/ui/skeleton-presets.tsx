@@ -450,6 +450,141 @@ export function WorkforceDirectorySkeleton({
   );
 }
 
+export function CustomersPageSkeleton({ rows = 8 }: { rows?: number }) {
+  return (
+    <div className="space-y-6">
+      <PageHeaderSkeleton withAction />
+      <KpiCardSkeleton count={4} compact />
+      <FilterBarSkeleton inputs={3} />
+      <TableSkeleton
+        rows={rows}
+        headers={['Customer / Site', 'Contact', 'Location & Geofence', 'Operations', 'Added', 'Actions']}
+        label="Loading customer directory"
+      />
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between gap-2 border-t border-border pt-4 sm:flex-row sm:items-center"
+      >
+        <Skeleton className="h-4 w-48" />
+        <div className="flex gap-2">
+          <ButtonSkeleton width="w-20" size="sm" />
+          <ButtonSkeleton width="w-16" size="sm" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AssignmentsPageSkeleton({ rows = 8 }: { rows?: number }) {
+  return (
+    <div className="space-y-6">
+      <PageHeaderSkeleton withAction />
+      <KpiCardSkeleton count={4} compact />
+      <FilterBarSkeleton inputs={5} className="sm:grid-cols-2 lg:grid-cols-5" />
+      <TableSkeleton
+        rows={rows}
+        headers={['Assignment', 'Customer Site', 'Assignee & Team', 'Priority & Due', 'Status', 'Actions']}
+        label="Loading field assignments"
+      />
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between gap-2 border-t border-border pt-4 sm:flex-row sm:items-center"
+      >
+        <Skeleton className="h-4 w-48" />
+        <div className="flex gap-2">
+          <ButtonSkeleton width="w-20" size="sm" />
+          <ButtonSkeleton width="w-16" size="sm" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AttendancePageSkeleton({
+  rows = 8,
+  showPersonalCard = false,
+  showTabs = false,
+}: {
+  rows?: number;
+  showPersonalCard?: boolean;
+  showTabs?: boolean;
+}) {
+  return (
+    <div className="space-y-6">
+      <PageHeaderSkeleton withAction />
+      {showTabs ? (
+        <div aria-hidden="true" className="flex gap-2">
+          <Skeleton className="h-9 w-36 rounded-lg" />
+          <Skeleton className="h-9 w-36 rounded-lg" />
+        </div>
+      ) : null}
+      {showPersonalCard ? <MyAttendanceCardSkeleton /> : null}
+      <KpiCardSkeleton count={4} compact />
+      <FilterBarSkeleton inputs={5} className="sm:grid-cols-2 lg:grid-cols-5" />
+      <TableSkeleton
+        rows={rows}
+        headers={['Employee & Team', 'Date', 'Punch In & Out', 'Duration', 'Location', 'Status', 'Actions']}
+        label="Loading attendance directory"
+      />
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between gap-2 border-t border-border pt-4 sm:flex-row sm:items-center"
+      >
+        <Skeleton className="h-4 w-48" />
+        <div className="flex gap-2">
+          <ButtonSkeleton width="w-20" size="sm" />
+          <ButtonSkeleton width="w-16" size="sm" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VisitsPageSkeleton({ rows = 8 }: { rows?: number }) {
+  return (
+    <div className="space-y-6">
+      <PageHeaderSkeleton withAction={false} />
+      <KpiCardSkeleton count={4} compact />
+      <FilterBarSkeleton inputs={5} className="sm:grid-cols-2 lg:grid-cols-5" />
+      <TableSkeleton
+        rows={rows}
+        headers={[
+          'Customer & Employee',
+          'Visit Lifecycle',
+          'Timing & Duration',
+          'Geofence',
+          'Evidence',
+          'Verification',
+          'Actions',
+        ]}
+        label="Loading visits directory"
+      />
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between gap-2 border-t border-border pt-4 sm:flex-row sm:items-center"
+      >
+        <Skeleton className="h-4 w-48" />
+        <div className="flex gap-2">
+          <ButtonSkeleton width="w-20" size="sm" />
+          <ButtonSkeleton width="w-16" size="sm" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VisitEvidenceSkeleton() {
+  return (
+    <LoadingRegion label="Loading visit evidence preview" className="space-y-2.5">
+      <Skeleton className="h-48 w-full rounded-lg" />
+      <div className="flex items-center justify-between gap-2">
+        <Skeleton className="h-3.5 w-36" />
+        <ButtonSkeleton size="sm" width="w-24" />
+      </div>
+    </LoadingRegion>
+  );
+}
+
 export function ConversationListSkeleton({ count = 5 }: { count?: number }) {
   return (
     <LoadingRegion label="Loading conversations" className="space-y-2 p-2">
@@ -554,34 +689,169 @@ export function AnalyticsSectionSkeleton({
   );
 }
 
+export function PlatformAnalyticsSkeleton() {
+  return (
+    <LoadingRegion label="Loading platform governance analytics" className="space-y-6">
+      <KpiCardSkeleton count={4} />
+      <Card>
+        <CardHeader className="space-y-1.5">
+          <Skeleton className="h-5 w-56" />
+          <Skeleton className="h-3.5 w-80 max-w-full" />
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Skeleton className="h-16 w-full rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-lg" />
+        </CardContent>
+      </Card>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <ChartSkeleton heightClass="h-72" />
+        <ChartSkeleton heightClass="h-72" />
+      </div>
+      <TableSkeleton
+        rows={6}
+        headers={['Organization', 'Status', 'Teams', 'Org Admins', 'Team Leaders', 'Field Employees', 'Created']}
+        label="Loading platform organization summary"
+      />
+    </LoadingRegion>
+  );
+}
+
+export function AskTraceMindWorkspaceSkeleton() {
+  return (
+    <LoadingRegion
+      label="Loading Ask TraceMind workspace"
+      className="flex h-[calc(100dvh-10.5rem)] min-h-[480px] overflow-hidden rounded-xl border border-border bg-surface lg:h-[calc(100dvh-8.5rem)] lg:min-h-[540px]"
+    >
+      <div className="hidden w-72 shrink-0 border-r border-border p-3 lg:block">
+        <Skeleton className="h-9 w-full rounded-lg" />
+        <Skeleton className="mt-2.5 h-9 w-full rounded-md" />
+        <ConversationListSkeleton count={5} />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <Skeleton className="h-9 w-9 rounded-md" />
+            <Skeleton className="h-5 w-36" />
+          </div>
+          <Skeleton className="h-6 w-20 rounded-full" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
+          <Skeleton className="h-8 w-24 rounded-lg" />
+          <Skeleton className="h-9 w-36 rounded-lg" />
+          <Skeleton className="hidden h-5 w-28 rounded sm:block" />
+        </div>
+        <MessageHistorySkeleton turns={2} />
+        <div className="shrink-0 border-t border-border p-3 sm:p-4">
+          <Skeleton className="mx-auto h-14 max-w-4xl rounded-xl" />
+          <div className="mx-auto mt-1.5 flex max-w-4xl justify-between">
+            <Skeleton className="h-3 w-44" />
+            <Skeleton className="h-3 w-14" />
+          </div>
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function BriefingHistorySkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Loading briefing history" className="space-y-2.5">
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div
+          key={idx}
+          aria-hidden="true"
+          className="rounded-lg border border-border/80 bg-surface p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Skeleton className="h-4 w-12 rounded-full" />
+              <Skeleton className="h-4 w-16 rounded-full" />
+            </div>
+            <Skeleton className="h-3 w-14" />
+          </div>
+          <Skeleton className="h-3.5 w-11/12" />
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-3 w-28" />
+            <Skeleton className="h-3 w-20" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function BriefingDetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading briefing details" className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Skeleton className="h-5 w-14 rounded-full" />
+            <Skeleton className="h-5 w-24 rounded-full" />
+            <Skeleton className="h-5 w-20 rounded-full" />
+          </div>
+          <Skeleton className="h-6 w-80 max-w-full" />
+          <Skeleton className="h-3.5 w-64 max-w-full" />
+        </div>
+        <div className="flex gap-2">
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-20" />
+        </div>
+      </div>
+      <div className="rounded-xl border border-border bg-surface-subtle/35 p-4 space-y-2.5">
+        <Skeleton className="h-3.5 w-36" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+      </div>
+      <KpiCardSkeleton count={6} columnsClass="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" />
+      <ChartSkeleton heightClass="h-56" titleWidth="w-44" />
+    </div>
+  );
+}
+
+export function BriefingScheduleSkeleton({ rows = 3 }: { rows?: number }) {
+  return <ListSkeleton rows={rows} compact label="Loading briefing schedules" />;
+}
+
+export function OperationalBriefingsWorkspaceSkeleton() {
+  return (
+    <LoadingRegion label="Loading operational briefings" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+        <div className="space-y-1.5">
+          <Skeleton className="h-5 w-52" />
+          <Skeleton className="h-3.5 w-80 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-32" />
+        </div>
+      </div>
+      <KpiCardSkeleton count={3} compact columnsClass="grid gap-3 sm:grid-cols-3" />
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        <div className="w-full shrink-0 rounded-xl border border-border bg-surface p-3.5 xl:w-[340px] 2xl:w-[360px] space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+          </div>
+          <BriefingHistorySkeleton rows={4} />
+        </div>
+        <div className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-5">
+          <BriefingDetailSkeleton />
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
 export function IntelligenceWorkspaceSkeleton({
   mode = 'chat',
 }: {
   mode?: 'chat' | 'briefings' | 'anomalies' | 'recommendations' | 'reports';
 }) {
   if (mode === 'chat') {
-    return (
-      <LoadingRegion
-        label="Loading Ask TraceMind workspace"
-        className="flex h-[calc(100vh-8.5rem)] min-h-[540px] overflow-hidden rounded-xl border border-border bg-surface"
-      >
-        <div className="hidden w-72 shrink-0 border-r border-border p-3 lg:block">
-          <Skeleton className="h-9 w-full rounded-lg" />
-          <Skeleton className="mt-2.5 h-8 w-full rounded-md" />
-          <ConversationListSkeleton count={5} />
-        </div>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-6 w-20 rounded-md" />
-          </div>
-          <MessageHistorySkeleton turns={2} />
-          <div className="border-t border-border p-4">
-            <Skeleton className="mx-auto h-16 max-w-4xl rounded-xl" />
-          </div>
-        </div>
-      </LoadingRegion>
-    );
+    return <AskTraceMindWorkspaceSkeleton />;
   }
 
   if (mode === 'anomalies') {
@@ -657,16 +927,7 @@ export function IntelligenceWorkspaceSkeleton({
     );
   }
 
-  return (
-    <LoadingRegion label="Loading operational briefings" className="flex flex-col gap-4 lg:flex-row">
-      <div className="w-full shrink-0 lg:w-80">
-        <ListSkeleton rows={5} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <ReportPreviewSkeleton />
-      </div>
-    </LoadingRegion>
-  );
+  return <OperationalBriefingsWorkspaceSkeleton />;
 }
 
 export function SettingsSkeleton({ isAdmin = true }: { isAdmin?: boolean }) {

@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "../api/node_modules/.bin/tsx --tsconfig tsconfig.json --test src/lib/*.test.ts src/features/*/*.test.ts src/features/*/*.test.tsx src/components/ui/*.test.tsx",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:ai-harness": "node tests/e2e/run-ai-harness.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.22",
