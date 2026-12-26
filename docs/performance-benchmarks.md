@@ -51,3 +51,23 @@ Executed on the local database under real connection pooling:
   - `GET /api/v1/intelligence/briefings?page=1&limit=15` (TL1, `1` briefing): `32.4 ms`, `11,043 B` → **`8.7 ms`, `1,598 B`** (**-85.5% payload**, **3.7x faster**).
   - `GET /api/v1/intelligence/briefings/:id` (Full detail): `6.5 ms` → **`6.2 ms`, `13,485 B`** (retains full `metricSnapshot`, 31-day chronological `trends`, and `structuredContent`).
   - `GET /api/v1/intelligence/briefing-schedules`: OA `4.9 ms` (`81 B`), TL1 `3.8 ms` (`82 B`).
+- **Anomaly Detection List Projection & Role-Scoped Overview Cache (Phase 2C.3.14)**:
+  - `GET /api/v1/intelligence/anomalies?page=1&limit=15` (Apex OA, lightweight `select` omitting `evidence`, `baselineMetric`, `limitations`, `aiExplanation`, `fingerprint`):
+    - Baseline: `9.37 ms` cold / `8.83 ms` warm, `9,322 B` (`evidenceBytesInList: 958 B`).
+    - Redesigned: `12.33 ms` cold / **`4.98 ms` warm**, **`7,609 B`** (**-18.4% total payload**; **`evidenceBytesInList: 19 B` (-98.0%)**).
+  - `GET /api/v1/intelligence/anomalies?page=1&limit=15` (Apex TL1): `6.70 ms`, `4,815 B` → **`5.74 ms`, `3,881 B`** (**-19.4% total payload**).
+  - `GET /api/v1/intelligence/anomalies/overview` (versioned Redis cache `ai:anomaly:ov:v{ver}:org:{orgId}:{roleScope}:{hash}`, `30s` TTL):
+    - Apex OA: `13.32 ms` cold / `9.65 ms` warm (`2,002 B`) → `11.81 ms` cold / **`2.76 ms` warm** (**3.5x faster warm**, `2,284 B` including `highSeverityCount`, `timezone`, `periodStart`, `periodEnd`, `byStatus`).
+    - Apex TL1: `7.48 ms` cold / `5.12 ms` warm → `13.18 ms` cold / **`3.25 ms` warm** (`2,284 B`).
+  - `GET /api/v1/intelligence/anomalies/:id` (Full detail + `ruleDefinition`): `5.45 ms` (`1,548 B`) → **`4.44 ms` (`1,951 B`)**.
+  - `GET /api/v1/intelligence/anomalies/:id/history`: `6.33 ms` (`82 B`) → **`5.88 ms` (`82 B`)**.
+- **Smart Recommendations List Projection & Role-Scoped Overview Cache (Phase 2C.3.15)**:
+  - `GET /api/v1/intelligence/recommendations?page=1&limit=12` (Apex OA, lightweight `select` omitting `evidence`, `suggestedActions`, `limitations`, `aiExplanation`, `fingerprint`):
+    - Baseline: `14.28 ms` cold / `6.28 ms` warm, `29,773 B` (`evidenceBytesInList: 7,005 B`).
+    - Redesigned: `17.83 ms` cold / `7.58 ms` warm, **`16,132 B`** (**-45.8% total payload**; **`evidenceBytesInList: 20 B` (-99.7%)**; warm delta `+1.30 ms` within local variance while slicing payload nearly in half).
+  - `GET /api/v1/intelligence/recommendations?page=1&limit=12` (Apex TL1): `6.95 ms` cold / `6.03 ms` warm, `12,381 B` → `6.96 ms` cold / **`5.84 ms` warm**, **`6,738 B`** (**-45.6% total payload**, **`evidenceBytesInList: 8 B` (-99.7%)**).
+  - `GET /api/v1/intelligence/recommendations/overview` (versioned Redis cache `ai:rec:ov:v{ver}:org:{orgId}:{roleScope}:{hash}`, `30s` TTL):
+    - Apex OA: `8.27 ms` cold / `4.76 ms` warm (`541 B`) → `12.81 ms` cold / **`3.72 ms` warm** (`2,436 B` adding filtered `byStatus`, `bySource`, 30-day `recentTrend`, `highPriorityCount`, `timezone`).
+    - Apex TL1: `16.42 ms` cold / `4.62 ms` warm → `18.39 ms` cold / **`3.46 ms` warm** (`2,435 B`).
+  - `GET /api/v1/intelligence/recommendations/:id` (Full detail + `ruleDefinition` metadata): `5.23 ms` (`3,113 B`) → **`5.55 ms` (`4,007 B`)** (OA); `5.28 ms` (`3,205 B`) → **`4.70 ms` (`4,099 B`)** (TL1).
+  - `GET /api/v1/intelligence/recommendation-rules` (17 deterministic rules): OA `2.20 ms` (`12,532 B`), TL1 `1.79 ms` (`12,532 B`).

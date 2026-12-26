@@ -243,7 +243,7 @@ export function DashboardComparisonChart({
         {footerLink ? (
           <Link
             href={footerLink.href}
-            className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+            className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>{footerLink.label}</span>
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -345,7 +345,7 @@ export function OperationalStatusCard({
           {action ? (
             <Link
               href={action.href}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold text-primary hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>{action.label}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -438,7 +438,7 @@ export function RecentActivityCard({
         </div>
         <Link
           href={analyticsHref}
-          className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+          className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span>Full timeline</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -535,7 +535,7 @@ export function StoredIntelligenceCard({
         </div>
         <Link
           href="/intelligence"
-          className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+          className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span>Open Workspace</span>
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

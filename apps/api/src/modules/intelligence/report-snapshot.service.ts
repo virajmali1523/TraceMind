@@ -243,6 +243,7 @@ export class ReportSnapshotService {
             limit: Math.min(100, maxRows),
             ...(organizationId ? { organizationId } : {}),
             ...(teamId ? { teamId } : {}),
+            ...(employeeId ? { employeeId } : {}),
             startDate: period.startDateKey,
             endDate: period.endDateKey,
           })

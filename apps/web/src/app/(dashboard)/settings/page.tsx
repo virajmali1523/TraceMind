@@ -1,92 +1,75 @@
 'use client';
 
 import * as React from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Save, Search, ShieldCheck } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Bell,
+  Building2,
+  Cpu,
+  History,
+  KeyRound,
+  Search,
+  UserCheck,
+} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { SystemRole } from '@tracemind/shared-types';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { SettingsSkeleton } from '@/components/ui/skeleton-presets';
 import { ErrorState } from '@/components/ui/states';
-import { useToast } from '@/components/ui/toast';
-import { ApiClientError } from '@/lib/api-client';
 import { AIAdminPanel } from '@/features/intelligence/ai-admin-panel';
+import { NotificationCenterSection } from '@/features/settings/notification-center-section';
+import { OrganizationSettingsSection } from '@/features/settings/organization-settings-section';
+import {
+  AccountSecuritySection,
+  MyProfileSection,
+} from '@/features/settings/profile-security-section';
+import {
+  formatAuditIpAddress,
+  getSettingsNavItemsForRole,
+  resolveActiveSettingsTab,
+  type SettingsTabId,
+} from '@/features/settings/settings-helpers';
+import { ApiClientError } from '@/lib/api-client';
 import { useAuth } from '@/providers/auth-provider';
 import { type AuditLogRecord, operationsService } from '@/services/operations.service';
 
-interface OrgSettingsFormState {
-  name: string;
-  industry: string;
-  timezone: string;
-  workdayStartHour: number;
-  workdayEndHour: number;
-  defaultGeofenceM: number;
-}
+const TAB_ICONS: Record<SettingsTabId, React.ComponentType<{ className?: string }>> = {
+  profile: UserCheck,
+  security: KeyRound,
+  notifications: Bell,
+  organization: Building2,
+  ai: Cpu,
+  audit: History,
+};
 
-export default function SettingsPage() {
-  const { user } = useAuth();
-  const { notify } = useToast();
-  const queryClient = useQueryClient();
-  const isOrgAdmin = user?.role === SystemRole.ORGANIZATION_ADMIN;
-
+function SettingsPageInner() {
+  const { user, isLoading: authLoading } = useAuth();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [auditSearch, setAuditSearch] = React.useState('');
-  const [draft, setDraft] = React.useState<Partial<OrgSettingsFormState>>({});
 
-  const orgQuery = useQuery({
-    queryKey: ['organizations', 'current', user?.organizationId],
-    queryFn: () => operationsService.getCurrentOrganization(),
-    enabled: Boolean(user) && isOrgAdmin,
-  });
+  const role = user?.role ?? SystemRole.TEAM_LEADER;
+  const navItems = React.useMemo(() => getSettingsNavItemsForRole(role), [role]);
+  const activeTab = resolveActiveSettingsTab(searchParams.get('tab'), role);
 
-  const orgForm: OrgSettingsFormState = {
-    name: draft.name ?? orgQuery.data?.name ?? '',
-    industry: draft.industry ?? orgQuery.data?.industry ?? '',
-    timezone: draft.timezone ?? orgQuery.data?.timezone ?? '',
-    workdayStartHour: draft.workdayStartHour ?? orgQuery.data?.workdayStartHour ?? 9,
-    workdayEndHour: draft.workdayEndHour ?? orgQuery.data?.workdayEndHour ?? 18,
-    defaultGeofenceM: draft.defaultGeofenceM ?? orgQuery.data?.defaultGeofenceM ?? 150,
+  const switchTab = (tab: SettingsTabId) => {
+    router.replace(`/settings?tab=${tab}`);
   };
+
+  const canViewAudit =
+    role === SystemRole.ORGANIZATION_ADMIN || role === SystemRole.SUPER_ADMIN;
 
   const auditQuery = useQuery({
     queryKey: ['audit', user?.organizationId, auditSearch],
     queryFn: () => operationsService.getAuditLogs(auditSearch.trim() || undefined),
-    enabled: Boolean(user),
+    enabled: Boolean(user) && canViewAudit && activeTab === 'audit',
   });
 
-  const saveMutation = useMutation({
-    mutationFn: () => operationsService.updateCurrentOrganization(orgForm),
-    onSuccess: () => {
-      notify({
-        tone: 'success',
-        title: 'Settings saved',
-        description: 'Organization operational defaults have been updated.',
-      });
-      setDraft({});
-      void queryClient.invalidateQueries({ queryKey: ['organizations', 'current'] });
-    },
-    onError: (err) => {
-      notify({
-        tone: 'error',
-        title: 'Update failed',
-        description: err instanceof ApiClientError ? err.message : 'Unable to save settings',
-      });
-    },
-  });
-
-  if (isOrgAdmin && orgQuery.isLoading && !orgQuery.data) {
-    return <SettingsSkeleton isAdmin />;
-  }
-
-  if (auditQuery.isError) {
-    const message =
-      auditQuery.error instanceof ApiClientError
-        ? auditQuery.error.message
-        : 'Unable to load audit logs.';
-    return <ErrorState description={message} onRetry={() => void auditQuery.refetch()} />;
+  if (authLoading || !user) {
+    return <SettingsSkeleton isAdmin={role !== SystemRole.TEAM_LEADER} />;
   }
 
   const auditColumns: DataTableColumn<AuditLogRecord>[] = [
@@ -118,7 +101,9 @@ export default function SettingsPage() {
     {
       key: 'ip',
       header: 'IP Address',
-      render: (row) => <span className="text-xs text-muted">{row.ipAddress || '—'}</span>,
+      render: (row) => (
+        <span className="font-mono text-xs text-muted">{formatAuditIpAddress(row.ipAddress)}</span>
+      ),
     },
     {
       key: 'time',
@@ -129,141 +114,178 @@ export default function SettingsPage() {
     },
   ];
 
+  const personalItems = navItems.filter((i) => i.group === 'personal');
+  const workspaceItems = navItems.filter((i) => i.group === 'workspace');
+  const activeMeta = navItems.find((i) => i.id === activeTab);
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-primary">
-          {isOrgAdmin ? 'Organization Settings & Audit Logs' : 'Platform Security & Audit Logs'}
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          Settings & Notifications
         </h1>
         <p className="mt-1 text-sm text-muted">
-          {isOrgAdmin
-            ? 'Configure organization profile, workday hours, default geofence tolerances, and inspect audit trails.'
-            : 'Inspect platform-wide authentication and governance audit events.'}
+          {activeMeta?.description ??
+            'Manage your personal profile, account security, notifications, and workspace configuration.'}
         </p>
       </div>
 
-      {isOrgAdmin ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-secondary" />
-              Organization Profile & Geofence Defaults
-            </CardTitle>
-            <CardDescription>
-              Changes apply to your authenticated organization workspace only.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveMutation.mutate();
-              }}
+      {/* Mobile & Tablet Horizontal Navigation */}
+      <div
+        role="tablist"
+        aria-label="Settings sections"
+        className="flex gap-1.5 overflow-x-auto rounded-xl border border-border bg-surface p-1.5 lg:hidden"
+      >
+        {navItems.map((item) => {
+          const Icon = TAB_ICONS[item.id];
+          const selected = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => switchTab(item.id)}
+              className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                selected
+                  ? 'bg-primary text-white shadow-xs'
+                  : 'text-muted hover:bg-surface-subtle hover:text-foreground'
+              }`}
             >
-              <div className="space-y-1">
-                <Label htmlFor="setOrgName">Organization Name</Label>
-                <Input
-                  id="setOrgName"
-                  required
-                  value={orgForm.name}
-                  onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="setIndustry">Industry</Label>
-                <Input
-                  id="setIndustry"
-                  required
-                  value={orgForm.industry}
-                  onChange={(e) => setDraft((p) => ({ ...p, industry: e.target.value }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="setTz">Timezone</Label>
-                <Input
-                  id="setTz"
-                  required
-                  value={orgForm.timezone}
-                  onChange={(e) => setDraft((p) => ({ ...p, timezone: e.target.value }))}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="setStart">Workday Start Hour (0-23)</Label>
-                <Input
-                  id="setStart"
-                  type="number"
-                  min={0}
-                  max={23}
-                  value={orgForm.workdayStartHour}
-                  onChange={(e) =>
-                    setDraft((p) => ({ ...p, workdayStartHour: Number(e.target.value) }))
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="setEnd">Workday End Hour (0-23)</Label>
-                <Input
-                  id="setEnd"
-                  type="number"
-                  min={0}
-                  max={23}
-                  value={orgForm.workdayEndHour}
-                  onChange={(e) =>
-                    setDraft((p) => ({ ...p, workdayEndHour: Number(e.target.value) }))
-                  }
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="setGeo">Default Geofence Radius (m)</Label>
-                <Input
-                  id="setGeo"
-                  type="number"
-                  min={25}
-                  max={5000}
-                  value={orgForm.defaultGeofenceM}
-                  onChange={(e) =>
-                    setDraft((p) => ({ ...p, defaultGeofenceM: Number(e.target.value) }))
-                  }
-                />
-              </div>
-              <div className="sm:col-span-2 lg:col-span-3 flex justify-end">
-                <Button type="submit" isLoading={saveMutation.isPending}>
-                  <Save className="h-4 w-4" />
-                  Save Organization Settings
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-      <AIAdminPanel />
-
-      <div className="space-y-4">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <h2 className="text-lg font-semibold text-primary">Audit Trail</h2>
-          <div className="relative w-full sm:w-72">
-            <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" />
-            <Input
-              value={auditSearch}
-              onChange={(e) => setAuditSearch(e.target.value)}
-              aria-label="Filter audit actions"
-              placeholder="Filter audit actions..."
-              className="pl-9"
-            />
+      {/* Desktop Sidebar + Content */}
+      <div className="grid gap-6 lg:grid-cols-[240px_1fr] lg:items-start">
+        <aside
+          aria-label="Settings navigation"
+          className="hidden space-y-4 rounded-xl border border-border bg-surface p-3 lg:block"
+        >
+          <div className="space-y-1">
+            <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Personal
+            </p>
+            {personalItems.map((item) => {
+              const Icon = TAB_ICONS[item.id];
+              const selected = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => switchTab(item.id)}
+                  aria-current={selected ? 'page' : undefined}
+                  className={`flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    selected
+                      ? 'bg-primary-tint text-primary'
+                      : 'text-foreground hover:bg-surface-subtle'
+                  }`}
+                  data-testid={`settings-nav-${item.id}`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
+
+          {workspaceItems.length > 0 ? (
+            <div className="space-y-1 border-t border-border pt-3">
+              <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted">
+                {role === SystemRole.SUPER_ADMIN ? 'Platform' : 'Organization'}
+              </p>
+              {workspaceItems.map((item) => {
+                const Icon = TAB_ICONS[item.id];
+                const selected = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => switchTab(item.id)}
+                    aria-current={selected ? 'page' : undefined}
+                    className={`flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                      selected
+                        ? 'bg-primary-tint text-primary'
+                        : 'text-foreground hover:bg-surface-subtle'
+                    }`}
+                    data-testid={`settings-nav-${item.id}`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </aside>
+
+        <div className="min-w-0 space-y-6">
+          {activeTab === 'profile' ? <MyProfileSection /> : null}
+          {activeTab === 'security' ? <AccountSecuritySection /> : null}
+          {activeTab === 'notifications' ? <NotificationCenterSection /> : null}
+          {activeTab === 'organization' && role === SystemRole.ORGANIZATION_ADMIN ? (
+            <OrganizationSettingsSection />
+          ) : null}
+          {activeTab === 'ai' && canViewAudit ? <AIAdminPanel /> : null}
+          {activeTab === 'audit' && canViewAudit ? (
+            auditQuery.isError ? (
+              <ErrorState
+                description={
+                  auditQuery.error instanceof ApiClientError
+                    ? auditQuery.error.message
+                    : 'Unable to load audit logs.'
+                }
+                onRetry={() => void auditQuery.refetch()}
+              />
+            ) : (
+              <Card>
+                <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <CardTitle>Audit Trail</CardTitle>
+                    <CardDescription>
+                      Immutable audit events scoped to your authorized workspace.
+                    </CardDescription>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      className="min-h-9 pl-9"
+                      placeholder="Filter audit actions..."
+                      aria-label="Filter audit trail events"
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                    />
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <DataTable
+                    columns={auditColumns}
+                    data={auditQuery.data?.items ?? []}
+                    rowKey={(row) => row.id}
+                    isLoading={auditQuery.isLoading}
+                    emptyTitle="No audit events match this filter"
+                    emptyDescription="Authentication and administrative actions will appear here automatically."
+                  />
+                </CardContent>
+              </Card>
+            )
+          ) : null}
         </div>
-        <DataTable
-          columns={auditColumns}
-          data={auditQuery.data?.items ?? []}
-          rowKey={(row) => row.id}
-          isLoading={auditQuery.isLoading}
-          isFetching={auditQuery.isFetching}
-          emptyTitle="No audit events recorded yet"
-          emptyDescription="Authentication, settings, and operational changes appear here automatically."
-        />
       </div>
     </div>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <React.Suspense fallback={<SettingsSkeleton isAdmin />}>
+      <SettingsPageInner />
+    </React.Suspense>
   );
 }

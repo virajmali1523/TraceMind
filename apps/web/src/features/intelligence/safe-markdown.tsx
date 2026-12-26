@@ -104,7 +104,9 @@ export function SafeMarkdown({ content }: { content: string }) {
       blocks.push(
         <pre
           key={`code-${i}`}
-          className="max-w-full overflow-x-auto rounded-lg border border-border bg-surface-subtle p-3 font-mono text-xs leading-relaxed text-foreground"
+          tabIndex={0}
+          aria-label="Scrollable code snippet"
+          className="max-w-full overflow-x-auto rounded-lg border border-border bg-surface-subtle p-3 font-mono text-xs leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <code>{codeLines.join('\n')}</code>
         </pre>,
@@ -136,7 +138,13 @@ export function SafeMarkdown({ content }: { content: string }) {
         i += 1;
       }
       blocks.push(
-        <div key={`tbl-${i}`} className="max-w-full overflow-x-auto rounded-lg border border-border">
+        <div
+          key={`tbl-${i}`}
+          tabIndex={0}
+          role="region"
+          aria-label="Scrollable markdown data table"
+          className="max-w-full overflow-x-auto rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
           <table className="w-full border-collapse text-left text-xs">
             <thead className="bg-surface-subtle text-muted">
               <tr>

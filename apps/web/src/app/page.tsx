@@ -40,39 +40,46 @@ const CAPABILITIES = [
 export default function LandingPage() {
   return (
     <div className="min-h-screen bg-background text-foreground">
+      <a
+        href="#landing-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-md focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        Skip to main content
+      </a>
       <header className="border-b border-border bg-surface">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex min-h-16 max-w-6xl flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-6">
           <BrandLogo href="/" />
-          <nav className="flex items-center gap-3">
+          <nav aria-label="Primary navigation" className="flex items-center gap-2 sm:gap-3">
             <Link
               href="/login"
-              className="rounded-lg px-3.5 py-2 text-sm font-medium text-foreground hover:bg-surface-subtle"
+              className="inline-flex min-h-9 items-center rounded-lg px-2.5 py-2 text-sm font-medium text-foreground hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-3.5"
             >
               Sign in
             </Link>
             <Link
               href="/register"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-hover"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-white hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:px-4"
             >
-              Register Organization
-              <ArrowRight className="h-4 w-4" />
+              <span className="sm:hidden">Register</span>
+              <span className="hidden sm:inline">Register Organization</span>
+              <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
             </Link>
           </nav>
         </div>
       </header>
 
-      <main>
-        <section className="border-b border-border bg-surface py-16 sm:py-24">
+      <main id="landing-main" tabIndex={-1} className="outline-none">
+        <section className="border-b border-border bg-surface py-12 sm:py-20">
           <div className="mx-auto max-w-6xl px-4 sm:px-6">
             <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface-subtle px-3 py-1 text-xs font-semibold text-primary">
-                <ShieldCheck className="h-3.5 w-3.5 text-secondary" />
+              <div className="inline-flex items-center gap-2 rounded-full border border-border bg-surface-subtle px-3 py-1 text-xs font-semibold text-foreground">
+                <ShieldCheck className="h-3.5 w-3.5 text-secondary" aria-hidden="true" />
                 Enterprise Field Operations Intelligence SaaS
               </div>
-              <h1 className="mt-5 text-4xl font-bold tracking-tight text-primary sm:text-5xl">
+              <h1 className="mt-5 text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
                 Operational clarity for every field visit, route, and team.
               </h1>
-              <p className="mt-5 text-lg leading-relaxed text-muted">
+              <p className="mt-5 text-base leading-relaxed text-muted sm:text-lg">
                 TraceMind unifies employee attendance, customer site verification, PostGIS route
                 intelligence, and executive analytics—purpose-built for real estate sales teams,
                 property inspectors, and field service organizations.
@@ -80,21 +87,21 @@ export default function LandingPage() {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Link
                   href="/register"
-                  className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-3 text-sm font-semibold text-white hover:bg-primary-hover"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   Create Organization Workspace
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-2 rounded-lg border border-border-strong bg-surface px-5 py-3 text-sm font-semibold text-foreground hover:bg-surface-subtle"
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border-strong bg-surface px-5 py-2.5 text-sm font-semibold text-foreground hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   Sign in to Dashboard
                 </Link>
               </div>
               <div className="mt-8 flex flex-wrap gap-6 text-xs font-medium text-muted">
                 <span className="inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-4 w-4 text-success" />
+                  <CheckCircle2 className="h-4 w-4 text-success-text" aria-hidden="true" />
                   Organization-isolated multi-tenancy
                 </span>
                 <span className="inline-flex items-center gap-1.5">

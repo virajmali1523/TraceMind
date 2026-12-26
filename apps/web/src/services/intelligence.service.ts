@@ -1,5 +1,6 @@
 import {
   AIAdminOverviewResponse,
+  AIBriefingGenerationMode,
   AIBriefingRecord,
   AIBriefingScheduleRecord,
   AIBriefingScopeType,
@@ -23,6 +24,7 @@ import {
   InAppNotificationRecord,
   IntelligenceReportFileRecord,
   IntelligenceReportFormat,
+  IntelligenceReportOverviewStats,
   IntelligenceReportRecord,
   IntelligenceReportScheduleRecord,
   IntelligenceReportStatus,
@@ -34,9 +36,11 @@ import {
   PaginatedResult,
   RecommendationCategory,
   RecommendationGenerationRunRecord,
+  RecommendationGenerationSource,
   RecommendationOverviewStats,
   RecommendationPriority,
   RecommendationReviewEventRecord,
+  RecommendationRuleMetadataSummary,
   RecommendationStatus,
 } from '@tracemind/shared-types';
 import { WEB_ENV } from '@/config/env';
@@ -375,14 +379,25 @@ export const intelligenceService = {
   },
 
   // Notifications
-  listNotifications(params?: { page?: number; limit?: number }) {
+  listNotifications(params?: {
+    page?: number;
+    limit?: number;
+    status?: 'all' | 'unread' | 'read';
+    search?: string;
+  }) {
     const sp = new URLSearchParams();
     sp.set('page', String(params?.page ?? 1));
     sp.set('limit', String(params?.limit ?? 15));
     sp.set('sortOrder', 'desc');
+    if (params?.status && params.status !== 'all') sp.set('status', params.status);
+    if (params?.search?.trim()) sp.set('search', params.search.trim());
     return apiRequest<
       PaginatedResult<InAppNotificationRecord> & { unreadCount?: number }
     >(`/notifications?${sp.toString()}`);
+  },
+
+  getUnreadNotificationCount() {
+    return apiRequest<{ unreadCount: number }>('/notifications/unread-count');
   },
 
   markNotificationRead(id: string) {
@@ -400,10 +415,30 @@ export const intelligenceService = {
   },
 
   // Anomaly Detection Engine
-  getAnomaliesOverview(params?: { organizationId?: string; teamId?: string; days?: number }) {
+  getAnomaliesOverview(params?: {
+    organizationId?: string;
+    teamId?: string;
+    employeeId?: string;
+    ruleCode?: string;
+    category?: AnomalyCategory;
+    severity?: AnomalySeverity;
+    status?: AnomalyStatus;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    days?: number;
+  }) {
     const sp = new URLSearchParams();
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
     if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.employeeId) sp.set('employeeId', params.employeeId);
+    if (params?.ruleCode) sp.set('ruleCode', params.ruleCode);
+    if (params?.category) sp.set('category', params.category);
+    if (params?.severity) sp.set('severity', params.severity);
+    if (params?.status) sp.set('status', params.status);
+    if (params?.startDate) sp.set('startDate', params.startDate);
+    if (params?.endDate) sp.set('endDate', params.endDate);
+    if (params?.search) sp.set('search', params.search);
     if (params?.days) sp.set('days', String(params.days));
     const qs = sp.toString();
     return apiRequest<AnomalyOverviewStats>(`/intelligence/anomalies/overview${qs ? `?${qs}` : ''}`);
@@ -413,11 +448,15 @@ export const intelligenceService = {
     page?: number;
     limit?: number;
     search?: string;
+    ruleCode?: string;
     category?: AnomalyCategory;
     severity?: AnomalySeverity;
     status?: AnomalyStatus;
     organizationId?: string;
     teamId?: string;
+    employeeId?: string;
+    startDate?: string;
+    endDate?: string;
     sortBy?: 'lastDetectedAt' | 'severity' | 'occurrenceCount';
     sortOrder?: 'asc' | 'desc';
   }) {
@@ -425,11 +464,15 @@ export const intelligenceService = {
     sp.set('page', String(params?.page ?? 1));
     sp.set('limit', String(params?.limit ?? 20));
     if (params?.search) sp.set('search', params.search);
+    if (params?.ruleCode) sp.set('ruleCode', params.ruleCode);
     if (params?.category) sp.set('category', params.category);
     if (params?.severity) sp.set('severity', params.severity);
     if (params?.status) sp.set('status', params.status);
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
     if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.employeeId) sp.set('employeeId', params.employeeId);
+    if (params?.startDate) sp.set('startDate', params.startDate);
+    if (params?.endDate) sp.set('endDate', params.endDate);
     if (params?.sortBy) sp.set('sortBy', params.sortBy);
     if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
     return apiRequest<PaginatedResult<OperationalAnomalyRecord>>(
@@ -445,7 +488,10 @@ export const intelligenceService = {
     return apiRequest<AnomalyReviewEventRecord[]>(`/intelligence/anomalies/${id}/history`);
   },
 
-  updateAnomalyStatus(id: string, input: { status: AnomalyStatus; reviewNotes?: string }) {
+  updateAnomalyStatus(
+    id: string,
+    input: { status: AnomalyStatus; expectedStatus?: AnomalyStatus; reviewNotes?: string },
+  ) {
     return apiRequest<OperationalAnomalyRecord>(`/intelligence/anomalies/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify(input),
@@ -507,10 +553,33 @@ export const intelligenceService = {
   },
 
   // Smart Recommendations
-  getRecommendationsOverview(params?: { organizationId?: string; teamId?: string }) {
+  getRecommendationsOverview(params?: {
+    organizationId?: string;
+    teamId?: string;
+    employeeId?: string;
+    ruleCode?: string;
+    category?: RecommendationCategory;
+    priority?: RecommendationPriority;
+    status?: RecommendationStatus;
+    source?: RecommendationGenerationSource;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    days?: number;
+  }) {
     const sp = new URLSearchParams();
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
     if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.employeeId) sp.set('employeeId', params.employeeId);
+    if (params?.ruleCode) sp.set('ruleCode', params.ruleCode);
+    if (params?.category) sp.set('category', params.category);
+    if (params?.priority) sp.set('priority', params.priority);
+    if (params?.status) sp.set('status', params.status);
+    if (params?.source) sp.set('source', params.source);
+    if (params?.startDate) sp.set('startDate', params.startDate);
+    if (params?.endDate) sp.set('endDate', params.endDate);
+    if (params?.search) sp.set('search', params.search);
+    if (params?.days) sp.set('days', String(params.days));
     const qs = sp.toString();
     return apiRequest<RecommendationOverviewStats>(
       `/intelligence/recommendations/overview${qs ? `?${qs}` : ''}`,
@@ -524,8 +593,13 @@ export const intelligenceService = {
     category?: RecommendationCategory;
     priority?: RecommendationPriority;
     status?: RecommendationStatus;
+    source?: RecommendationGenerationSource;
+    ruleCode?: string;
     organizationId?: string;
     teamId?: string;
+    employeeId?: string;
+    startDate?: string;
+    endDate?: string;
     sortBy?: 'lastEvaluatedAt' | 'priority' | 'firstGeneratedAt';
     sortOrder?: 'asc' | 'desc';
   }) {
@@ -536,8 +610,13 @@ export const intelligenceService = {
     if (params?.category) sp.set('category', params.category);
     if (params?.priority) sp.set('priority', params.priority);
     if (params?.status) sp.set('status', params.status);
+    if (params?.source) sp.set('source', params.source);
+    if (params?.ruleCode) sp.set('ruleCode', params.ruleCode);
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
     if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.employeeId) sp.set('employeeId', params.employeeId);
+    if (params?.startDate) sp.set('startDate', params.startDate);
+    if (params?.endDate) sp.set('endDate', params.endDate);
     if (params?.sortBy) sp.set('sortBy', params.sortBy);
     if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
     return apiRequest<PaginatedResult<OperationalRecommendationRecord>>(
@@ -555,7 +634,10 @@ export const intelligenceService = {
     );
   },
 
-  updateRecommendationStatus(id: string, input: { status: RecommendationStatus; notes?: string }) {
+  updateRecommendationStatus(
+    id: string,
+    input: { status: RecommendationStatus; expectedStatus?: RecommendationStatus; notes?: string },
+  ) {
     return apiRequest<OperationalRecommendationRecord>(`/intelligence/recommendations/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify(input),
@@ -593,24 +675,73 @@ export const intelligenceService = {
     );
   },
 
+  listRecommendationRules() {
+    return apiRequest<RecommendationRuleMetadataSummary[]>('/intelligence/recommendation-rules');
+  },
+
   // AI Reports & Exports
+  getReportsOverview(params?: {
+    reportType?: IntelligenceReportType;
+    generationStatus?: IntelligenceReportStatus;
+    scopeType?: AIBriefingScopeType;
+    generationMode?: AIBriefingGenerationMode;
+    organizationId?: string;
+    teamId?: string;
+    employeeId?: string;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    days?: number;
+  }) {
+    const sp = new URLSearchParams();
+    if (params?.reportType) sp.set('reportType', params.reportType);
+    if (params?.generationStatus) sp.set('generationStatus', params.generationStatus);
+    if (params?.scopeType) sp.set('scopeType', params.scopeType);
+    if (params?.generationMode) sp.set('generationMode', params.generationMode);
+    if (params?.organizationId) sp.set('organizationId', params.organizationId);
+    if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.employeeId) sp.set('employeeId', params.employeeId);
+    if (params?.startDate) sp.set('startDate', params.startDate);
+    if (params?.endDate) sp.set('endDate', params.endDate);
+    if (params?.search) sp.set('search', params.search);
+    if (params?.days) sp.set('days', String(params.days));
+    const qs = sp.toString();
+    return apiRequest<IntelligenceReportOverviewStats>(
+      `/intelligence/reports/overview${qs ? `?${qs}` : ''}`,
+    );
+  },
+
   listReports(params?: {
     page?: number;
     limit?: number;
     reportType?: IntelligenceReportType;
     generationStatus?: IntelligenceReportStatus;
+    scopeType?: AIBriefingScopeType;
+    generationMode?: AIBriefingGenerationMode;
     organizationId?: string;
     teamId?: string;
+    employeeId?: string;
+    startDate?: string;
+    endDate?: string;
     search?: string;
+    sortBy?: 'generatedAt' | 'createdAt' | 'title' | 'reportType';
+    sortOrder?: 'asc' | 'desc';
   }) {
     const sp = new URLSearchParams();
     sp.set('page', String(params?.page ?? 1));
-    sp.set('limit', String(params?.limit ?? 20));
+    sp.set('limit', String(params?.limit ?? 15));
     if (params?.reportType) sp.set('reportType', params.reportType);
     if (params?.generationStatus) sp.set('generationStatus', params.generationStatus);
+    if (params?.scopeType) sp.set('scopeType', params.scopeType);
+    if (params?.generationMode) sp.set('generationMode', params.generationMode);
     if (params?.organizationId) sp.set('organizationId', params.organizationId);
     if (params?.teamId) sp.set('teamId', params.teamId);
+    if (params?.employeeId) sp.set('employeeId', params.employeeId);
+    if (params?.startDate) sp.set('startDate', params.startDate);
+    if (params?.endDate) sp.set('endDate', params.endDate);
     if (params?.search) sp.set('search', params.search);
+    if (params?.sortBy) sp.set('sortBy', params.sortBy);
+    if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
     return apiRequest<PaginatedResult<IntelligenceReportSummaryRecord>>(
       `/intelligence/reports?${sp.toString()}`,
     );
@@ -622,6 +753,8 @@ export const intelligenceService = {
     scopeType?: AIBriefingScopeType;
     organizationId?: string;
     teamId?: string;
+    employeeId?: string;
+    customerId?: string;
     startDate?: string;
     endDate?: string;
     sections?: string[];

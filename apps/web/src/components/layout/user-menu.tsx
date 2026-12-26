@@ -43,10 +43,12 @@ export function UserMenu() {
   if (!user) return null;
 
   const initials = `${user.firstName[0] ?? ''}${user.lastName[0] ?? ''}`.toUpperCase() || 'TM';
-  const canAccessSettings =
-    user.role === SystemRole.SUPER_ADMIN || user.role === SystemRole.ORGANIZATION_ADMIN;
   const settingsLabel =
-    user.role === SystemRole.SUPER_ADMIN ? 'Platform Settings' : 'Organization Settings';
+    user.role === SystemRole.SUPER_ADMIN
+      ? 'Platform Settings'
+      : user.role === SystemRole.ORGANIZATION_ADMIN
+        ? 'Organization Settings'
+        : 'Account & Settings';
 
   const handleLogout = async () => {
     setOpen(false);
@@ -102,17 +104,15 @@ export function UserMenu() {
           </div>
 
           <div className="py-1">
-            {canAccessSettings ? (
-              <Link
-                href="/settings"
-                role="menuitem"
-                onClick={() => setOpen(false)}
-                className="flex min-h-9 items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Settings className="h-4 w-4 text-muted" aria-hidden="true" />
-                {settingsLabel}
-              </Link>
-            ) : null}
+            <Link
+              href="/settings"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+              className="flex min-h-9 items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-foreground transition-colors hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Settings className="h-4 w-4 text-muted" aria-hidden="true" />
+              {settingsLabel}
+            </Link>
             <button
               type="button"
               role="menuitem"

@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -37,6 +39,11 @@ import { TRACEMIND_QUEUES } from '@/common/queues/queue.constants';
 import { RedisService } from '@/common/redis/redis.service';
 import { PrismaService } from '@/database/prisma.service';
 import { withPrismaRls } from '@/database/rls.util';
+import {
+  formatDateKeyInTimezone,
+  localBoundaryToUtc,
+  sanitizeTimezone,
+} from '../analytics/analytics-date.util';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.module';
 import {
@@ -109,13 +116,46 @@ export class AIAnomalyService {
     query: AnomalyOverviewQueryDto,
   ): Promise<AnomalyOverviewStats> {
     this.ensureWebActor(actor);
-    const where = await this.buildScopedWhere(actor, {
-      organizationId: query.organizationId,
-      teamId: query.teamId,
-    });
+    const { where, timezone, targetOrgId, teamIdsScope, startDateKey, endDateKey } =
+      await this.buildScopedWhere(actor, {
+        organizationId: query.organizationId,
+        teamId: query.teamId,
+        employeeId: query.employeeId,
+        ruleCode: query.ruleCode,
+        category: query.category as AnomalyCategory | undefined,
+        severity: query.severity as AnomalySeverity | undefined,
+        status: query.status as AnomalyStatus | undefined,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        search: query.search,
+      });
 
     const days = query.days ?? 30;
-    const trendStart = new Date(Date.now() - (days - 1) * 86400_000);
+    const cacheKey = await this.buildOverviewCacheKey({
+      actor,
+      orgId: targetOrgId ?? 'all',
+      teamIdsScope,
+      query,
+      timezone,
+    });
+    if (cacheKey) {
+      try {
+        const cached = await this.redisService.getFlag(cacheKey);
+        if (cached) {
+          return JSON.parse(cached) as AnomalyOverviewStats;
+        }
+      } catch {
+        // Ignore non-critical cache read failures
+      }
+    }
+
+    const todayKey = formatDateKeyInTimezone(new Date(), timezone);
+    const effectiveEndKey = endDateKey ?? todayKey;
+    const effectiveStartKey =
+      startDateKey ?? this.addDaysToKey(effectiveEndKey, -(days - 1));
+    const trendDayKeys = this.buildBoundedTrendKeys(effectiveStartKey, effectiveEndKey, 90);
+    const trendStartKey = trendDayKeys[0] ?? effectiveStartKey;
+
     const rows = await withPrismaRls(this.prisma, this.actorScope(actor), (db) =>
       db.operationalAnomaly.findMany({
         where,
@@ -140,6 +180,13 @@ export class AIAnomalyService {
       ['MEDIUM', 0],
       ['HIGH', 0],
     ]);
+    const byStatusMap = new Map<AnomalyStatus, number>([
+      ['OPEN', 0],
+      ['ACKNOWLEDGED', 0],
+      ['UNDER_REVIEW', 0],
+      ['RESOLVED', 0],
+      ['DISMISSED', 0],
+    ]);
 
     let openCount = 0;
     let acknowledgedCount = 0;
@@ -147,16 +194,18 @@ export class AIAnomalyService {
     let resolvedCount = 0;
     let dismissedCount = 0;
     let highSeverityOpenCount = 0;
+    let highSeverityCount = 0;
 
     const trendMap = new Map<string, { date: string; count: number; highSeverity: number }>();
-    for (let i = days - 1; i >= 0; i -= 1) {
-      const date = new Date(Date.now() - i * 86400_000).toISOString().slice(0, 10);
-      trendMap.set(date, { date, count: 0, highSeverity: 0 });
+    for (const dateKey of trendDayKeys) {
+      trendMap.set(dateKey, { date: dateKey, count: 0, highSeverity: 0 });
     }
 
     for (const r of rows) {
       byCatMap.set(r.category, (byCatMap.get(r.category) ?? 0) + 1);
       bySevMap.set(r.severity, (bySevMap.get(r.severity) ?? 0) + 1);
+      byStatusMap.set(r.status, (byStatusMap.get(r.status) ?? 0) + 1);
+      if (r.severity === 'HIGH') highSeverityCount += 1;
 
       if (r.status === 'OPEN') {
         openCount += 1;
@@ -173,8 +222,8 @@ export class AIAnomalyService {
         dismissedCount += 1;
       }
 
-      if (r.lastDetectedAt >= trendStart) {
-        const dk = r.lastDetectedAt.toISOString().slice(0, 10);
+      const dk = formatDateKeyInTimezone(r.lastDetectedAt, timezone);
+      if (dk >= trendStartKey && dk <= effectiveEndKey) {
         const bucket = trendMap.get(dk);
         if (bucket) {
           bucket.count += 1;
@@ -183,7 +232,7 @@ export class AIAnomalyService {
       }
     }
 
-    return {
+    const result: AnomalyOverviewStats = {
       totalAnomalies: rows.length,
       openCount,
       acknowledgedCount,
@@ -191,10 +240,25 @@ export class AIAnomalyService {
       resolvedCount,
       dismissedCount,
       highSeverityOpenCount,
+      highSeverityCount,
+      timezone,
+      periodStart: effectiveStartKey,
+      periodEnd: effectiveEndKey,
       byCategory: Array.from(byCatMap.entries()).map(([category, count]) => ({ category, count })),
       bySeverity: Array.from(bySevMap.entries()).map(([severity, count]) => ({ severity, count })),
+      byStatus: Array.from(byStatusMap.entries()).map(([status, count]) => ({ status, count })),
       recentTrend: Array.from(trendMap.values()),
     };
+
+    if (cacheKey) {
+      try {
+        await this.redisService.setFlag(cacheKey, JSON.stringify(result), 30);
+      } catch {
+        // Ignore non-critical cache write failures
+      }
+    }
+
+    return result;
   }
 
   async listAnomalies(
@@ -206,10 +270,11 @@ export class AIAnomalyService {
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    const where = await this.buildScopedWhere(actor, {
+    const { where } = await this.buildScopedWhere(actor, {
       organizationId: query.organizationId,
       teamId: query.teamId,
       employeeId: query.employeeId,
+      ruleCode: query.ruleCode,
       category: query.category as AnomalyCategory | undefined,
       severity: query.severity as AnomalySeverity | undefined,
       status: query.status as AnomalyStatus | undefined,
@@ -221,10 +286,10 @@ export class AIAnomalyService {
     const sortDir = query.sortOrder ?? 'desc';
     const orderBy: Prisma.OperationalAnomalyOrderByWithRelationInput[] =
       query.sortBy === 'occurrenceCount'
-        ? [{ occurrenceCount: sortDir }, { lastDetectedAt: 'desc' }]
+        ? [{ occurrenceCount: sortDir }, { lastDetectedAt: 'desc' }, { id: 'desc' }]
         : query.sortBy === 'severity'
-          ? [{ severity: sortDir }, { lastDetectedAt: 'desc' }]
-          : [{ lastDetectedAt: sortDir }, { createdAt: 'desc' }];
+          ? [{ severity: sortDir }, { lastDetectedAt: 'desc' }, { id: 'desc' }]
+          : [{ lastDetectedAt: sortDir }, { createdAt: 'desc' }, { id: 'desc' }];
 
     const [items, total] = await withPrismaRls(this.prisma, this.actorScope(actor), (db) =>
       Promise.all([
@@ -233,7 +298,32 @@ export class AIAnomalyService {
           skip,
           take: limit,
           orderBy,
-          include: {
+          select: {
+            id: true,
+            organizationId: true,
+            teamId: true,
+            employeeId: true,
+            customerId: true,
+            ruleCode: true,
+            ruleVersion: true,
+            category: true,
+            severity: true,
+            status: true,
+            detectionMethod: true,
+            title: true,
+            summary: true,
+            observationStart: true,
+            observationEnd: true,
+            observedMetric: true,
+            occurrenceCount: true,
+            firstDetectedAt: true,
+            lastDetectedAt: true,
+            explanationStatus: true,
+            reviewedByUserId: true,
+            reviewedAt: true,
+            resolvedAt: true,
+            createdAt: true,
+            updatedAt: true,
             organization: { select: { name: true } },
             team: { select: { name: true } },
             employee: { select: { firstName: true, lastName: true } },
@@ -246,7 +336,7 @@ export class AIAnomalyService {
     );
 
     return {
-      items: items.map((row) => this.toAnomalyRecord(row)),
+      items: items.map((row) => this.toAnomalyListRecord(row)),
       meta: {
         page,
         limit,
@@ -305,6 +395,12 @@ export class AIAnomalyService {
       );
     }
 
+    if (dto.expectedStatus && dto.expectedStatus !== existing.status) {
+      throw new ConflictException(
+        `Anomaly status changed concurrently (expected ${dto.expectedStatus}, current ${existing.status}). Refresh and retry.`,
+      );
+    }
+
     if (existing.status === nextStatus) {
       throw new BadRequestException(`Anomaly is already in ${nextStatus} status.`);
     }
@@ -328,16 +424,34 @@ export class AIAnomalyService {
 
     const now = new Date();
     const updated = await withPrismaRls(this.prisma, this.actorScope(actor), async (tx) => {
-      const saved = await tx.operationalAnomaly.update({
+      const updateData = {
+        status: nextStatus,
+        reviewedByUserId: actor.id,
+        reviewedAt: now,
+        ...(nextStatus === 'RESOLVED' || nextStatus === 'DISMISSED'
+          ? { resolvedAt: now }
+          : { resolvedAt: null }),
+      };
+
+      if (typeof tx.operationalAnomaly.updateMany === 'function') {
+        const res = await tx.operationalAnomaly.updateMany({
+          where: { id: existing.id, status: existing.status },
+          data: updateData,
+        });
+        if (res.count === 0) {
+          throw new ConflictException(
+            'Anomaly status was modified concurrently by another reviewer. Refresh and try again.',
+          );
+        }
+      } else {
+        await tx.operationalAnomaly.update({
+          where: { id: existing.id },
+          data: updateData,
+        });
+      }
+
+      const saved = await tx.operationalAnomaly.findFirstOrThrow({
         where: { id: existing.id },
-        data: {
-          status: nextStatus,
-          reviewedByUserId: actor.id,
-          reviewedAt: now,
-          ...(nextStatus === 'RESOLVED' || nextStatus === 'DISMISSED'
-            ? { resolvedAt: now }
-            : { resolvedAt: null }),
-        },
         include: {
           organization: { select: { name: true } },
           team: { select: { name: true } },
@@ -369,6 +483,8 @@ export class AIAnomalyService {
       beforeState: { status: existing.status },
       afterState: { status: nextStatus, reviewNotes: notes },
     });
+
+    await this.bumpOrgAnomalyCacheVersion(existing.organizationId);
 
     return this.toAnomalyRecord(updated);
   }
@@ -542,6 +658,8 @@ export class AIAnomalyService {
       afterState: { explanationStatus, provider: explanation.provider },
     });
 
+    await this.bumpOrgAnomalyCacheVersion(anomaly.organizationId);
+
     return this.toAnomalyRecord(updated);
   }
 
@@ -551,7 +669,8 @@ export class AIAnomalyService {
   ): Promise<{ conversationId: string; title: string; reused: boolean }> {
     const anomaly = await this.findAuthorizedAnomaly(actor, anomalyId);
 
-    const convTitle = `Review Anomaly: ${anomaly.title}`.slice(0, 160);
+    const shortTag = anomaly.id.slice(0, 8);
+    const convTitle = `Review Anomaly [${shortTag}]: ${anomaly.title}`.slice(0, 160);
     const existing = await withPrismaRls(this.prisma, this.actorScope(actor), (db) =>
       db.aIConversation.findFirst({
         where: { ownerUserId: actor.id, deletedAt: null, title: convTitle },
@@ -573,12 +692,34 @@ export class AIAnomalyService {
       endDate: anomaly.observationEnd.toISOString().slice(0, 10),
       organizationId: anomaly.organizationId,
       ...(anomaly.teamId ? { teamId: anomaly.teamId } : {}),
+      ...(anomaly.employeeId ? { employeeId: anomaly.employeeId } : {}),
     };
 
+    const entityLabel =
+      anomaly.employee
+        ? `Employee: ${anomaly.employee.firstName} ${anomaly.employee.lastName}`
+        : anomaly.team
+          ? `Team: ${anomaly.team.name}`
+          : anomaly.customer
+            ? `Customer: ${anomaly.customer.name}`
+            : `Organization: ${anomaly.organization?.name ?? anomaly.organizationId}`;
+
+    const sanitizedEvidence = this.sanitizeEvidenceForAI(
+      (anomaly.evidence as Record<string, unknown>) ?? {},
+    );
+    const observedStr = JSON.stringify(anomaly.observedMetric ?? {}).slice(0, 220);
+    const baselineStr = anomaly.baselineMetric
+      ? JSON.stringify(anomaly.baselineMetric).slice(0, 200)
+      : 'Threshold rule';
+    const evidenceStr = JSON.stringify(sanitizedEvidence).slice(0, 260);
+
     const summarySnippet = [
-      `Reference Anomaly: ${anomaly.title}`,
-      `Rule: ${anomaly.ruleCode} (v${anomaly.ruleVersion}) | Severity: ${anomaly.severity} | Status: ${anomaly.status}`,
-      `Summary: ${anomaly.summary.slice(0, 450)}`,
+      `Reference Anomaly (${anomaly.id}): ${anomaly.title}`,
+      `Rule: ${anomaly.ruleCode} (v${anomaly.ruleVersion}) | Category: ${anomaly.category} | Severity: ${anomaly.severity} | Status: ${anomaly.status}`,
+      `Scope: ${entityLabel} | Window: ${activeFilters.startDate} to ${activeFilters.endDate} | Occurrences: ${anomaly.occurrenceCount}`,
+      `Summary: ${anomaly.summary.slice(0, 280)}`,
+      `Observed: ${observedStr} | Baseline/Threshold: ${baselineStr}`,
+      `Evidence: ${evidenceStr}`,
     ]
       .join('\n')
       .slice(0, 1200);
@@ -744,6 +885,8 @@ export class AIAnomalyService {
         : { version: 1, enabled: validated.def.defaultEnabled },
       afterState: { version: saved.version, enabled: saved.enabled, ruleCode },
     });
+
+    await this.bumpOrgAnomalyCacheVersion(targetOrgId);
 
     return {
       ruleCode: validated.def.ruleCode,
@@ -972,6 +1115,8 @@ export class AIAnomalyService {
           include: { organization: { select: { name: true } } },
         }),
       );
+
+      await this.bumpOrgAnomalyCacheVersion(payload.organizationId);
 
       return this.toRunRecord(completed);
     } catch (err) {
@@ -1232,12 +1377,151 @@ export class AIAnomalyService {
     return this.scopeService.requireOrganizationId(actor);
   }
 
+  private async resolveOrganizationTimezone(
+    actor: AuthenticatedUser,
+    orgId?: string,
+  ): Promise<string> {
+    if (actor.organization?.timezone) {
+      return sanitizeTimezone(actor.organization.timezone);
+    }
+    if (!orgId) return 'UTC';
+    try {
+      const org = await this.prisma.organization.findFirst({
+        where: { id: orgId, deletedAt: null },
+        select: { timezone: true },
+      });
+      return sanitizeTimezone(org?.timezone);
+    } catch {
+      return 'UTC';
+    }
+  }
+
+  private addDaysToKey(dateKey: string, deltaDays: number): string {
+    const [y, m, d] = dateKey.split('-').map(Number);
+    const dt = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + deltaDays));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  private buildBoundedTrendKeys(startKey: string, endKey: string, maxDays = 90): string[] {
+    const startMs = Date.parse(`${startKey}T00:00:00Z`);
+    const endMs = Date.parse(`${endKey}T00:00:00Z`);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+      return [endKey];
+    }
+    const totalDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+    const boundedStartKey =
+      totalDays > maxDays ? this.addDaysToKey(endKey, -(maxDays - 1)) : startKey;
+    const boundedCount = Math.min(totalDays, maxDays);
+    const keys: string[] = [];
+    for (let i = 0; i < boundedCount; i += 1) {
+      keys.push(this.addDaysToKey(boundedStartKey, i));
+    }
+    return keys;
+  }
+
+  private validateAndResolveDateRange(
+    startDate: string | undefined,
+    endDate: string | undefined,
+    timezone: string,
+  ): {
+    startDateKey?: string;
+    endDateKey?: string;
+    startUtc?: Date;
+    endUtc?: Date;
+  } {
+    const startKey = startDate ? startDate.slice(0, 10) : undefined;
+    const endKey = endDate ? endDate.slice(0, 10) : undefined;
+    const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+    if (startKey && !isoDateRe.test(startKey)) {
+      throw new BadRequestException('Invalid startDate format. Expected YYYY-MM-DD.');
+    }
+    if (endKey && !isoDateRe.test(endKey)) {
+      throw new BadRequestException('Invalid endDate format. Expected YYYY-MM-DD.');
+    }
+    if (startKey && endKey) {
+      if (startKey > endKey) {
+        throw new BadRequestException('Start date cannot be after end date.');
+      }
+      const startMs = Date.parse(`${startKey}T00:00:00Z`);
+      const endMs = Date.parse(`${endKey}T00:00:00Z`);
+      const spanDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+      if (spanDays > 366) {
+        throw new BadRequestException('Date range cannot exceed 366 days.');
+      }
+    }
+
+    return {
+      startDateKey: startKey,
+      endDateKey: endKey,
+      startUtc: startKey ? localBoundaryToUtc(startKey, timezone, false) : undefined,
+      endUtc: endKey ? localBoundaryToUtc(endKey, timezone, true) : undefined,
+    };
+  }
+
+  private async getOrgAnomalyCacheVersion(orgId: string): Promise<string> {
+    try {
+      const val = await this.redisService.getFlag(`ai:anomaly:ver:${orgId}`);
+      return val ?? '1';
+    } catch {
+      return '1';
+    }
+  }
+
+  private async bumpOrgAnomalyCacheVersion(orgId: string | null | undefined): Promise<void> {
+    if (!orgId) return;
+    try {
+      const next = await this.redisService.incrementWithTtl(`ai:anomaly:ver_seq:${orgId}`, 86400 * 7);
+      await this.redisService.setFlag(`ai:anomaly:ver:${orgId}`, String(next), 86400 * 7);
+    } catch {
+      // Ignore non-critical cache invalidation failures
+    }
+  }
+
+  private async buildOverviewCacheKey(params: {
+    actor: AuthenticatedUser;
+    orgId: string;
+    teamIdsScope: string[];
+    query: AnomalyOverviewQueryDto;
+    timezone: string;
+  }): Promise<string | null> {
+    try {
+      const ver = await this.getOrgAnomalyCacheVersion(params.orgId);
+      const roleScope =
+        params.actor.role === SystemRole.TEAM_LEADER
+          ? `tl:${params.actor.id}:${[...params.teamIdsScope].sort().join(',')}`
+          : params.actor.role;
+      const filterHash = createHash('sha256')
+        .update(
+          JSON.stringify({
+            teamId: params.query.teamId ?? null,
+            employeeId: params.query.employeeId ?? null,
+            ruleCode: params.query.ruleCode ?? null,
+            category: params.query.category ?? null,
+            severity: params.query.severity ?? null,
+            status: params.query.status ?? null,
+            startDate: params.query.startDate ?? null,
+            endDate: params.query.endDate ?? null,
+            search: params.query.search?.trim() ?? null,
+            days: params.query.days ?? 30,
+            timezone: params.timezone,
+          }),
+        )
+        .digest('hex')
+        .slice(0, 16);
+      return `ai:anomaly:ov:v${ver}:org:${params.orgId}:${roleScope}:${filterHash}`;
+    } catch {
+      return null;
+    }
+  }
+
   private async buildScopedWhere(
     actor: AuthenticatedUser,
     filters: {
       organizationId?: string;
       teamId?: string;
       employeeId?: string;
+      ruleCode?: string;
       category?: AnomalyCategory;
       severity?: AnomalySeverity;
       status?: AnomalyStatus;
@@ -1245,12 +1529,27 @@ export class AIAnomalyService {
       endDate?: string;
       search?: string;
     },
-  ): Promise<Prisma.OperationalAnomalyWhereInput> {
+  ): Promise<{
+    where: Prisma.OperationalAnomalyWhereInput;
+    timezone: string;
+    targetOrgId?: string;
+    teamIdsScope: string[];
+    startDateKey?: string;
+    endDateKey?: string;
+  }> {
     const targetOrgId = this.resolveTargetOrgIdForRead(actor, filters.organizationId);
+    const timezone = await this.resolveOrganizationTimezone(actor, targetOrgId);
+    const dateRange = this.validateAndResolveDateRange(
+      filters.startDate,
+      filters.endDate,
+      timezone,
+    );
 
     let scopedTeamConstraint: Prisma.OperationalAnomalyWhereInput = {};
+    let teamIdsScope: string[] = [];
     if (actor.role === SystemRole.TEAM_LEADER) {
       const tlScope = await this.scopeService.getTeamLeaderScope(actor);
+      teamIdsScope = tlScope.teamIds;
       if (filters.teamId && !tlScope.teamIds.includes(filters.teamId)) {
         throw new ForbiddenException('Cross-team anomaly access is denied.');
       }
@@ -1261,31 +1560,45 @@ export class AIAnomalyService {
         ? { teamId: filters.teamId }
         : { teamId: { in: tlScope.teamIds } };
     } else if (filters.teamId) {
+      teamIdsScope = [filters.teamId];
       scopedTeamConstraint = { teamId: filters.teamId };
     }
 
     const search = filters.search?.trim();
+    const ruleCode = filters.ruleCode?.trim();
 
-    return {
+    const where: Prisma.OperationalAnomalyWhereInput = {
       ...(targetOrgId ? { organizationId: targetOrgId } : {}),
       ...scopedTeamConstraint,
       ...(filters.employeeId ? { employeeId: filters.employeeId } : {}),
+      ...(ruleCode ? { ruleCode } : {}),
       ...(filters.category ? { category: filters.category } : {}),
       ...(filters.severity ? { severity: filters.severity } : {}),
       ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.startDate ? { observationEnd: { gte: new Date(filters.startDate) } } : {}),
-      ...(filters.endDate
-        ? { observationStart: { lte: new Date(`${filters.endDate.slice(0, 10)}T23:59:59.999Z`) } }
-        : {}),
+      ...(dateRange.startUtc ? { observationEnd: { gte: dateRange.startUtc } } : {}),
+      ...(dateRange.endUtc ? { observationStart: { lte: dateRange.endUtc } } : {}),
       ...(search
         ? {
             OR: [
               { title: { contains: search, mode: 'insensitive' } },
               { summary: { contains: search, mode: 'insensitive' } },
               { ruleCode: { contains: search, mode: 'insensitive' } },
+              { team: { name: { contains: search, mode: 'insensitive' } } },
+              { employee: { firstName: { contains: search, mode: 'insensitive' } } },
+              { employee: { lastName: { contains: search, mode: 'insensitive' } } },
+              { customer: { name: { contains: search, mode: 'insensitive' } } },
             ],
           }
         : {}),
+    };
+
+    return {
+      where,
+      timezone,
+      targetOrgId,
+      teamIdsScope,
+      startDateKey: dateRange.startDateKey,
+      endDateKey: dateRange.endDateKey,
     };
   }
 
@@ -1430,6 +1743,80 @@ export class AIAnomalyService {
     }
   }
 
+  private toAnomalyListRecord(row: {
+    id: string;
+    organizationId: string;
+    teamId: string | null;
+    employeeId: string | null;
+    customerId: string | null;
+    ruleCode: string;
+    ruleVersion: number;
+    category: AnomalyCategory;
+    severity: AnomalySeverity;
+    status: AnomalyStatus;
+    detectionMethod: string;
+    title: string;
+    summary: string;
+    observationStart: Date;
+    observationEnd: Date;
+    observedMetric: Prisma.JsonValue;
+    occurrenceCount: number;
+    firstDetectedAt: Date;
+    lastDetectedAt: Date;
+    explanationStatus: AnomalyExplanationStatus;
+    reviewedByUserId: string | null;
+    reviewedAt: Date | null;
+    resolvedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    organization?: { name: string } | null;
+    team?: { name: string } | null;
+    employee?: { firstName: string; lastName: string } | null;
+    customer?: { name: string } | null;
+    reviewedByUser?: { firstName: string; lastName: string } | null;
+  }): OperationalAnomalyRecord {
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      organizationName: row.organization?.name ?? null,
+      teamId: row.teamId,
+      teamName: row.team?.name ?? null,
+      employeeId: row.employeeId,
+      employeeName: row.employee ? `${row.employee.firstName} ${row.employee.lastName}` : null,
+      customerId: row.customerId,
+      customerName: row.customer?.name ?? null,
+      ruleCode: row.ruleCode,
+      ruleVersion: row.ruleVersion,
+      ruleDefinition: null,
+      category: row.category,
+      severity: row.severity,
+      status: row.status,
+      detectionMethod: row.detectionMethod as OperationalAnomalyRecord['detectionMethod'],
+      title: row.title,
+      summary: row.summary,
+      observationStart: row.observationStart.toISOString(),
+      observationEnd: row.observationEnd.toISOString(),
+      observedMetric: (row.observedMetric as Record<string, unknown>) ?? {},
+      baselineMetric: null,
+      evidence: {},
+      limitations: [],
+      fingerprint: '',
+      occurrenceCount: row.occurrenceCount,
+      firstDetectedAt: row.firstDetectedAt.toISOString(),
+      lastDetectedAt: row.lastDetectedAt.toISOString(),
+      aiExplanation: null,
+      explanationStatus: row.explanationStatus,
+      reviewedByUserId: row.reviewedByUserId,
+      reviewedByName: row.reviewedByUser
+        ? `${row.reviewedByUser.firstName} ${row.reviewedByUser.lastName}`
+        : null,
+      reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+      resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   private toAnomalyRecord(row: {
     id: string;
     organizationId: string;
@@ -1467,6 +1854,7 @@ export class AIAnomalyService {
     customer?: { name: string } | null;
     reviewedByUser?: { firstName: string; lastName: string } | null;
   }): OperationalAnomalyRecord {
+    const ruleDef = ANOMALY_RULE_DEFINITIONS.find((d) => d.ruleCode === row.ruleCode);
     return {
       id: row.id,
       organizationId: row.organizationId,
@@ -1479,6 +1867,15 @@ export class AIAnomalyService {
       customerName: row.customer?.name ?? null,
       ruleCode: row.ruleCode,
       ruleVersion: row.ruleVersion,
+      ruleDefinition: ruleDef
+        ? {
+            name: ruleDef.name,
+            description: ruleDef.description,
+            severityCriteria: ruleDef.severityCriteria,
+            requiredData: ruleDef.requiredData,
+            supportedEntities: ruleDef.supportedEntities,
+          }
+        : null,
       category: row.category,
       severity: row.severity,
       status: row.status,

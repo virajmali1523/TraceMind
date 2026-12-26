@@ -73,8 +73,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     Boolean(pathname && SUPER_ADMIN_BLOCKED_PREFIXES.some((prefix) => pathname.startsWith(prefix)));
   const isNonPlatformBlocked =
     Boolean(user && pathname?.startsWith('/platform') && user.role !== SystemRole.SUPER_ADMIN);
-  const isTeamLeaderSettingsBlocked =
-    Boolean(user && pathname?.startsWith('/settings') && user.role === SystemRole.TEAM_LEADER);
+  const isTeamLeaderSettingsBlocked = false;
 
   React.useEffect(() => {
     if (!isLoading && !isAuthenticated) {

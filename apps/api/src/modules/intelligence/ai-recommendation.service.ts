@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -26,9 +28,11 @@ import {
   PaginatedResult,
   RecommendationAIExplanation,
   RecommendationGenerationRunRecord,
+  RecommendationGenerationSource,
   RecommendationMetricReference,
   RecommendationOverviewStats,
   RecommendationReviewEventRecord,
+  RecommendationRuleMetadataSummary,
   SystemRole,
 } from '@tracemind/shared-types';
 import type { Queue } from 'bullmq';
@@ -37,8 +41,17 @@ import { TRACEMIND_QUEUES } from '@/common/queues/queue.constants';
 import { RedisService } from '@/common/redis/redis.service';
 import { PrismaService } from '@/database/prisma.service';
 import { withPrismaRls, type RlsExecutionScope } from '@/database/rls.util';
+import {
+  formatDateKeyInTimezone,
+  localBoundaryToUtc,
+  sanitizeTimezone,
+} from '../analytics/analytics-date.util';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.module';
+import {
+  RECOMMENDATION_RULE_DEFINITIONS,
+  type RecommendationRuleDefinition,
+} from './recommendation-rule-registry';
 import {
   RecommendationCandidate,
   RecommendationEngineService,
@@ -72,6 +85,28 @@ const ALLOWED_REC_TRANSITIONS: Record<RecommendationStatus, readonly Recommendat
 const DISALLOWED_REC_LANGUAGE =
   /\b(?:terminat(?:e|ion|ing)|fire[d]?|salary|compensation|pay\s*cut|bonus\s*cut|disciplin(?:e|ary)|punish|fraud(?:ulent)?|dishonest(?:y)?|theft|steal(?:ing)?|guarantee[sd]?)\b/i;
 
+const RULE_DEF_MAP = new Map<string, RecommendationRuleDefinition>(
+  RECOMMENDATION_RULE_DEFINITIONS.map((def) => [def.ruleCode, def]),
+);
+
+function toRuleSummary(def: RecommendationRuleDefinition): RecommendationRuleMetadataSummary {
+  return {
+    ruleCode: def.ruleCode,
+    ruleVersion: def.ruleVersion,
+    category: def.category,
+    name: def.name,
+    description: def.description,
+    requiredEvidence: def.requiredEvidence,
+    eligibilitySummary: def.eligibilitySummary,
+    priorityCriteria: def.priorityCriteria,
+    supportedEntities: [...def.supportedEntities],
+    suggestedActionType: def.suggestedActionType,
+    minimumSampleSize: def.minimumSampleSize,
+    defaultTtlDays: def.defaultTtlDays,
+    linkedAnomalyRules: [...def.linkedAnomalyRules],
+  };
+}
+
 @Injectable()
 export class AIRecommendationService {
   private readonly logger = new Logger(AIRecommendationService.name);
@@ -96,20 +131,69 @@ export class AIRecommendationService {
   // QUERY & OVERVIEW APIs
   // ==========================================================================
 
+  async listRuleDefinitions(
+    actor: AuthenticatedUser,
+  ): Promise<RecommendationRuleMetadataSummary[]> {
+    this.ensureWebActor(actor);
+    return RECOMMENDATION_RULE_DEFINITIONS.map(toRuleSummary);
+  }
+
   async getOverview(
     actor: AuthenticatedUser,
     query: RecommendationOverviewQueryDto,
   ): Promise<RecommendationOverviewStats> {
     this.ensureWebActor(actor);
-    const where = await this.buildScopedWhere(actor, {
-      organizationId: query.organizationId,
-      teamId: query.teamId,
+    const { where, timezone, targetOrgId, teamIdsScope, startDateKey, endDateKey } =
+      await this.buildScopedWhere(actor, {
+        organizationId: query.organizationId,
+        teamId: query.teamId,
+        employeeId: query.employeeId,
+        ruleCode: query.ruleCode,
+        category: query.category as RecommendationCategory | undefined,
+        priority: query.priority as RecommendationPriority | undefined,
+        status: query.status as RecommendationStatus | undefined,
+        source: query.source,
+        startDate: query.startDate,
+        endDate: query.endDate,
+        search: query.search,
+      });
+
+    const days = query.days ?? 30;
+    const cacheKey = await this.buildOverviewCacheKey({
+      actor,
+      orgId: targetOrgId ?? 'all',
+      teamIdsScope,
+      query,
+      timezone,
     });
+    if (cacheKey) {
+      try {
+        const cached = await this.redisService.getFlag(cacheKey);
+        if (cached) {
+          return JSON.parse(cached) as RecommendationOverviewStats;
+        }
+      } catch {
+        // Ignore non-critical cache read failures
+      }
+    }
+
+    const todayKey = formatDateKeyInTimezone(new Date(), timezone);
+    const effectiveEndKey = endDateKey ?? todayKey;
+    const effectiveStartKey =
+      startDateKey ?? this.addDaysToKey(effectiveEndKey, -(days - 1));
+    const trendDayKeys = this.buildBoundedTrendKeys(effectiveStartKey, effectiveEndKey, 90);
+    const trendStartKey = trendDayKeys[0] ?? effectiveStartKey;
 
     const rows = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
       db.operationalRecommendation.findMany({
         where,
-        select: { category: true, priority: true, status: true },
+        select: {
+          category: true,
+          priority: true,
+          status: true,
+          sourceAnomalyId: true,
+          lastEvaluatedAt: true,
+        },
       }),
     );
 
@@ -125,6 +209,22 @@ export class AIRecommendationService {
       ['MEDIUM', 0],
       ['HIGH', 0],
     ]);
+    const byStatusMap = new Map<RecommendationStatus, number>([
+      ['OPEN', 0],
+      ['ACKNOWLEDGED', 0],
+      ['IN_PROGRESS', 0],
+      ['IMPLEMENTED', 0],
+      ['DISMISSED', 0],
+      ['EXPIRED', 0],
+    ]);
+    const bySourceMap = new Map<RecommendationGenerationSource, number>([
+      ['ANOMALY_LINKED', 0],
+      ['DIRECT_OPERATIONAL', 0],
+    ]);
+    const trendMap = new Map<string, { date: string; count: number; highPriority: number }>();
+    for (const dk of trendDayKeys) {
+      trendMap.set(dk, { date: dk, count: 0, highPriority: 0 });
+    }
 
     let openCount = 0;
     let acknowledgedCount = 0;
@@ -133,10 +233,18 @@ export class AIRecommendationService {
     let dismissedCount = 0;
     let expiredCount = 0;
     let highPriorityOpenCount = 0;
+    let highPriorityCount = 0;
 
     for (const r of rows) {
       byCat.set(r.category, (byCat.get(r.category) ?? 0) + 1);
       byPri.set(r.priority, (byPri.get(r.priority) ?? 0) + 1);
+      byStatusMap.set(r.status, (byStatusMap.get(r.status) ?? 0) + 1);
+      const src: RecommendationGenerationSource = r.sourceAnomalyId
+        ? 'ANOMALY_LINKED'
+        : 'DIRECT_OPERATIONAL';
+      bySourceMap.set(src, (bySourceMap.get(src) ?? 0) + 1);
+      if (r.priority === 'HIGH') highPriorityCount += 1;
+
       if (r.status === 'OPEN') {
         openCount += 1;
         if (r.priority === 'HIGH') highPriorityOpenCount += 1;
@@ -153,9 +261,18 @@ export class AIRecommendationService {
       } else if (r.status === 'EXPIRED') {
         expiredCount += 1;
       }
+
+      const dk = formatDateKeyInTimezone(r.lastEvaluatedAt, timezone);
+      if (dk >= trendStartKey && dk <= effectiveEndKey) {
+        const bucket = trendMap.get(dk);
+        if (bucket) {
+          bucket.count += 1;
+          if (r.priority === 'HIGH') bucket.highPriority += 1;
+        }
+      }
     }
 
-    return {
+    const result: RecommendationOverviewStats = {
       totalRecommendations: rows.length,
       openCount,
       acknowledgedCount,
@@ -164,9 +281,26 @@ export class AIRecommendationService {
       dismissedCount,
       expiredCount,
       highPriorityOpenCount,
+      highPriorityCount,
+      timezone,
+      periodStart: effectiveStartKey,
+      periodEnd: effectiveEndKey,
       byCategory: Array.from(byCat.entries()).map(([category, count]) => ({ category, count })),
       byPriority: Array.from(byPri.entries()).map(([priority, count]) => ({ priority, count })),
+      byStatus: Array.from(byStatusMap.entries()).map(([status, count]) => ({ status, count })),
+      bySource: Array.from(bySourceMap.entries()).map(([source, count]) => ({ source, count })),
+      recentTrend: Array.from(trendMap.values()),
     };
+
+    if (cacheKey) {
+      try {
+        await this.redisService.setFlag(cacheKey, JSON.stringify(result), 30);
+      } catch {
+        // Ignore non-critical cache write failures
+      }
+    }
+
+    return result;
   }
 
   async listRecommendations(
@@ -178,12 +312,15 @@ export class AIRecommendationService {
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    const where = await this.buildScopedWhere(actor, {
+    const { where } = await this.buildScopedWhere(actor, {
       organizationId: query.organizationId,
       teamId: query.teamId,
+      employeeId: query.employeeId,
+      ruleCode: query.ruleCode,
       category: query.category as RecommendationCategory | undefined,
       priority: query.priority as RecommendationPriority | undefined,
       status: query.status as RecommendationStatus | undefined,
+      source: query.source,
       startDate: query.startDate,
       endDate: query.endDate,
       search: query.search,
@@ -192,10 +329,10 @@ export class AIRecommendationService {
     const sortDir = query.sortOrder ?? 'desc';
     const orderBy: Prisma.OperationalRecommendationOrderByWithRelationInput[] =
       query.sortBy === 'priority'
-        ? [{ priority: sortDir }, { lastEvaluatedAt: 'desc' }]
+        ? [{ priority: sortDir }, { lastEvaluatedAt: 'desc' }, { id: 'desc' }]
         : query.sortBy === 'firstGeneratedAt'
-          ? [{ firstGeneratedAt: sortDir }, { createdAt: 'desc' }]
-          : [{ lastEvaluatedAt: sortDir }, { createdAt: 'desc' }];
+          ? [{ firstGeneratedAt: sortDir }, { createdAt: 'desc' }, { id: 'desc' }]
+          : [{ lastEvaluatedAt: sortDir }, { createdAt: 'desc' }, { id: 'desc' }];
 
     const [items, total] = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
       Promise.all([
@@ -204,12 +341,37 @@ export class AIRecommendationService {
           skip,
           take: limit,
           orderBy,
-          include: {
+          select: {
+            id: true,
+            organizationId: true,
+            teamId: true,
+            employeeId: true,
+            customerId: true,
+            sourceAnomalyId: true,
+            ruleCode: true,
+            ruleVersion: true,
+            category: true,
+            priority: true,
+            status: true,
+            title: true,
+            summary: true,
+            evidenceVersion: true,
+            reportingPeriodStart: true,
+            reportingPeriodEnd: true,
+            explanationStatus: true,
+            firstGeneratedAt: true,
+            lastEvaluatedAt: true,
+            expiresAt: true,
+            reviewedByUserId: true,
+            reviewedAt: true,
+            implementedAt: true,
+            createdAt: true,
+            updatedAt: true,
             organization: { select: { name: true } },
             team: { select: { name: true } },
             employee: { select: { firstName: true, lastName: true } },
             customer: { select: { name: true } },
-            sourceAnomaly: { select: { title: true, severity: true } },
+            sourceAnomaly: { select: { title: true, severity: true, status: true, ruleCode: true } },
             reviewedByUser: { select: { firstName: true, lastName: true } },
           },
         }),
@@ -218,7 +380,7 @@ export class AIRecommendationService {
     );
 
     return {
-      items: items.map((r) => this.toRecord(r)),
+      items: items.map((r) => this.toListRecord(r)),
       meta: {
         page,
         limit,
@@ -284,6 +446,12 @@ export class AIRecommendationService {
       throw new BadRequestException(`Recommendation is already in ${nextStatus} status.`);
     }
 
+    if (dto.expectedStatus && existing.status !== dto.expectedStatus) {
+      throw new ConflictException(
+        `Recommendation status changed concurrently (${existing.status}). Refresh to inspect the latest state.`,
+      );
+    }
+
     const allowedNext = ALLOWED_REC_TRANSITIONS[existing.status] ?? [];
     if (!allowedNext.includes(nextStatus)) {
       throw new BadRequestException(
@@ -306,8 +474,8 @@ export class AIRecommendationService {
 
     const now = new Date();
     const updated = await withPrismaRls(this.prisma, this.rlsScope(actor), async (tx) => {
-      const saved = await tx.operationalRecommendation.update({
-        where: { id: existing.id },
+      const guard = await tx.operationalRecommendation.updateMany({
+        where: { id: existing.id, status: existing.status },
         data: {
           status: nextStatus,
           reviewedByUserId: actor.id,
@@ -318,12 +486,21 @@ export class AIRecommendationService {
               ? { implementedAt: null }
               : {}),
         },
+      });
+      if (guard.count !== 1) {
+        throw new ConflictException(
+          'Recommendation status was updated by another reviewer. Refresh and retry.',
+        );
+      }
+
+      const saved = await tx.operationalRecommendation.findFirstOrThrow({
+        where: { id: existing.id },
         include: {
           organization: { select: { name: true } },
           team: { select: { name: true } },
           employee: { select: { firstName: true, lastName: true } },
           customer: { select: { name: true } },
-          sourceAnomaly: { select: { title: true, severity: true } },
+          sourceAnomaly: { select: { title: true, severity: true, status: true, ruleCode: true } },
           reviewedByUser: { select: { firstName: true, lastName: true } },
         },
       });
@@ -350,6 +527,8 @@ export class AIRecommendationService {
       beforeState: { status: existing.status },
       afterState: { status: nextStatus, notes },
     });
+
+    await this.bumpOrgRecommendationCacheVersion(existing.organizationId);
 
     return this.toRecord(updated);
   }
@@ -546,7 +725,7 @@ export class AIRecommendationService {
           team: { select: { name: true } },
           employee: { select: { firstName: true, lastName: true } },
           customer: { select: { name: true } },
-          sourceAnomaly: { select: { title: true, severity: true } },
+          sourceAnomaly: { select: { title: true, severity: true, status: true, ruleCode: true } },
           reviewedByUser: { select: { firstName: true, lastName: true } },
         },
       }),
@@ -560,6 +739,8 @@ export class AIRecommendationService {
       resourceId: rec.id,
       afterState: { explanationStatus, provider: enhancement.provider },
     });
+
+    await this.bumpOrgRecommendationCacheVersion(rec.organizationId);
 
     return this.toRecord(updated);
   }
@@ -592,13 +773,39 @@ export class AIRecommendationService {
       endDate: rec.reportingPeriodEnd.toISOString().slice(0, 10),
       organizationId: rec.organizationId,
       ...(rec.teamId ? { teamId: rec.teamId } : {}),
+      ...(rec.employeeId ? { employeeId: rec.employeeId } : {}),
     };
 
+    const evObj =
+      rec.evidence && typeof rec.evidence === 'object' && !Array.isArray(rec.evidence)
+        ? (rec.evidence as Record<string, unknown>)
+        : {};
+    const metricRefs = Array.isArray(evObj.metricReferences)
+      ? (evObj.metricReferences as RecommendationMetricReference[]).slice(0, 3)
+      : [];
+    const metricLine =
+      metricRefs.length > 0
+        ? `Metrics: ${metricRefs
+            .map(
+              (m) =>
+                `${m.label}=${m.observedValue} ${m.unit}${
+                  m.baselineOrThreshold !== null ? ` (baseline/threshold ${m.baselineOrThreshold})` : ''
+                }`,
+            )
+            .join('; ')}`
+        : null;
+    const anomalyLine = rec.sourceAnomalyId
+      ? `Linked Anomaly: ${rec.sourceAnomaly?.title ?? rec.sourceAnomalyId} (${rec.sourceAnomaly?.severity ?? 'MEDIUM'}, ${rec.sourceAnomaly?.status ?? 'OPEN'})`
+      : 'Source: Direct operational pattern (no single linked anomaly)';
+
     const summarySnippet = [
-      `Reference Recommendation: ${rec.title}`,
-      `Rule: ${rec.ruleCode} (v${rec.ruleVersion}) | Priority: ${rec.priority} | Status: ${rec.status}`,
-      `Summary: ${rec.summary.slice(0, 450)}`,
+      `Reference Recommendation (${rec.id}): ${rec.title}`,
+      `Rule: ${rec.ruleCode} (v${rec.ruleVersion}) | Category: ${rec.category} | Priority: ${rec.priority} | Status: ${rec.status}`,
+      anomalyLine,
+      metricLine,
+      `Summary: ${rec.summary.slice(0, 420)}`,
     ]
+      .filter(Boolean)
       .join('\n')
       .slice(0, 1200);
 
@@ -849,6 +1056,8 @@ export class AIRecommendationService {
           include: { organization: { select: { name: true } } },
         }),
       );
+
+      await this.bumpOrgRecommendationCacheVersion(payload.organizationId);
 
       return this.toRunRecord(completed);
     } catch (err) {
@@ -1237,23 +1446,187 @@ export class AIRecommendationService {
     return [this.scopeService.requireOrganizationId(actor)];
   }
 
+  private async resolveOrganizationTimezone(
+    actor: AuthenticatedUser,
+    orgId?: string,
+  ): Promise<string> {
+    if (actor.organization?.timezone) {
+      return sanitizeTimezone(actor.organization.timezone);
+    }
+    if (!orgId) return 'UTC';
+    try {
+      const org = await this.prisma.organization.findFirst({
+        where: { id: orgId, deletedAt: null },
+        select: { timezone: true },
+      });
+      return sanitizeTimezone(org?.timezone);
+    } catch {
+      return 'UTC';
+    }
+  }
+
+  private addDaysToKey(dateKey: string, deltaDays: number): string {
+    const [y, m, d] = dateKey.split('-').map(Number);
+    const dt = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + deltaDays));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  private buildBoundedTrendKeys(startKey: string, endKey: string, maxDays = 90): string[] {
+    const startMs = Date.parse(`${startKey}T00:00:00Z`);
+    const endMs = Date.parse(`${endKey}T00:00:00Z`);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+      return [endKey];
+    }
+    const totalDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+    const boundedStartKey =
+      totalDays > maxDays ? this.addDaysToKey(endKey, -(maxDays - 1)) : startKey;
+    const boundedCount = Math.min(totalDays, maxDays);
+    const keys: string[] = [];
+    for (let i = 0; i < boundedCount; i += 1) {
+      keys.push(this.addDaysToKey(boundedStartKey, i));
+    }
+    return keys;
+  }
+
+  private validateAndResolveDateRange(
+    startDate: string | undefined,
+    endDate: string | undefined,
+    timezone: string,
+  ): {
+    startDateKey?: string;
+    endDateKey?: string;
+    startUtc?: Date;
+    endUtc?: Date;
+  } {
+    const startKey = startDate ? startDate.slice(0, 10) : undefined;
+    const endKey = endDate ? endDate.slice(0, 10) : undefined;
+    const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+    if (startKey && !isoDateRe.test(startKey)) {
+      throw new BadRequestException('Invalid startDate format. Expected YYYY-MM-DD.');
+    }
+    if (endKey && !isoDateRe.test(endKey)) {
+      throw new BadRequestException('Invalid endDate format. Expected YYYY-MM-DD.');
+    }
+    if (startKey && endKey) {
+      if (startKey > endKey) {
+        throw new BadRequestException('Start date cannot be after end date.');
+      }
+      const startMs = Date.parse(`${startKey}T00:00:00Z`);
+      const endMs = Date.parse(`${endKey}T00:00:00Z`);
+      const spanDays = Math.floor((endMs - startMs) / 86_400_000) + 1;
+      if (spanDays > 366) {
+        throw new BadRequestException('Date range cannot exceed 366 days.');
+      }
+    }
+
+    return {
+      startDateKey: startKey,
+      endDateKey: endKey,
+      startUtc: startKey ? localBoundaryToUtc(startKey, timezone, false) : undefined,
+      endUtc: endKey ? localBoundaryToUtc(endKey, timezone, true) : undefined,
+    };
+  }
+
+  private async getOrgRecommendationCacheVersion(orgId: string): Promise<string> {
+    try {
+      const val = await this.redisService.getFlag(`ai:rec:ver:${orgId}`);
+      return val ?? '1';
+    } catch {
+      return '1';
+    }
+  }
+
+  private async bumpOrgRecommendationCacheVersion(
+    orgId: string | null | undefined,
+  ): Promise<void> {
+    if (!orgId) return;
+    try {
+      const next = await this.redisService.incrementWithTtl(
+        `ai:rec:ver_seq:${orgId}`,
+        86400 * 7,
+      );
+      await this.redisService.setFlag(`ai:rec:ver:${orgId}`, String(next), 86400 * 7);
+    } catch {
+      // Ignore non-critical cache invalidation failures
+    }
+  }
+
+  private async buildOverviewCacheKey(params: {
+    actor: AuthenticatedUser;
+    orgId: string;
+    teamIdsScope: string[];
+    query: RecommendationOverviewQueryDto;
+    timezone: string;
+  }): Promise<string | null> {
+    try {
+      const ver = await this.getOrgRecommendationCacheVersion(params.orgId);
+      const roleScope =
+        params.actor.role === SystemRole.TEAM_LEADER
+          ? `tl:${params.actor.id}:${[...params.teamIdsScope].sort().join(',')}`
+          : params.actor.role;
+      const filterHash = createHash('sha256')
+        .update(
+          JSON.stringify({
+            teamId: params.query.teamId ?? null,
+            employeeId: params.query.employeeId ?? null,
+            ruleCode: params.query.ruleCode ?? null,
+            category: params.query.category ?? null,
+            priority: params.query.priority ?? null,
+            status: params.query.status ?? null,
+            source: params.query.source ?? null,
+            startDate: params.query.startDate ?? null,
+            endDate: params.query.endDate ?? null,
+            search: params.query.search?.trim() ?? null,
+            days: params.query.days ?? 30,
+            timezone: params.timezone,
+          }),
+        )
+        .digest('hex')
+        .slice(0, 16);
+      return `ai:rec:ov:v${ver}:org:${params.orgId}:${roleScope}:${filterHash}`;
+    } catch {
+      return null;
+    }
+  }
+
   private async buildScopedWhere(
     actor: AuthenticatedUser,
     filters: {
       organizationId?: string;
       teamId?: string;
+      employeeId?: string;
+      ruleCode?: string;
       category?: RecommendationCategory;
       priority?: RecommendationPriority;
       status?: RecommendationStatus;
+      source?: RecommendationGenerationSource;
       startDate?: string;
       endDate?: string;
       search?: string;
     },
-  ): Promise<Prisma.OperationalRecommendationWhereInput> {
+  ): Promise<{
+    where: Prisma.OperationalRecommendationWhereInput;
+    timezone: string;
+    targetOrgId: string | null;
+    teamIdsScope: string[];
+    startDateKey?: string;
+    endDateKey?: string;
+  }> {
     const isSuperAdmin = actor.role === SystemRole.SUPER_ADMIN;
     if (!isSuperAdmin && filters.organizationId && filters.organizationId !== actor.organizationId) {
       throw new ForbiddenException('Cross-organization recommendation access is denied.');
     }
+
+    const targetOrgId = isSuperAdmin
+      ? filters.organizationId ?? null
+      : this.scopeService.requireOrganizationId(actor);
+    const timezone = await this.resolveOrganizationTimezone(actor, targetOrgId ?? undefined);
+    const resolvedDates = this.validateAndResolveDateRange(
+      filters.startDate,
+      filters.endDate,
+      timezone,
+    );
 
     const where: Prisma.OperationalRecommendationWhereInput = {
       ...(isSuperAdmin
@@ -1264,50 +1637,88 @@ export class AIRecommendationService {
       ...(filters.category ? { category: filters.category } : {}),
       ...(filters.priority ? { priority: filters.priority } : {}),
       ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.ruleCode ? { ruleCode: filters.ruleCode } : {}),
+      ...(filters.source === 'ANOMALY_LINKED'
+        ? { sourceAnomalyId: { not: null } }
+        : filters.source === 'DIRECT_OPERATIONAL'
+          ? { sourceAnomalyId: null }
+          : {}),
     };
+
+    let teamIdsScope: string[] = [];
+    const andClauses: Prisma.OperationalRecommendationWhereInput[] = [];
 
     if (actor.role === SystemRole.TEAM_LEADER) {
       const tlScope = await this.scopeService.getTeamLeaderScope(actor);
+      teamIdsScope = tlScope.teamIds;
       if (filters.teamId && !tlScope.teamIds.includes(filters.teamId)) {
         throw new ForbiddenException('You can only view recommendations for your assigned teams.');
+      }
+      if (filters.employeeId && !tlScope.employeeIds.includes(filters.employeeId)) {
+        throw new ForbiddenException(
+          'You can only view recommendations for employees in your assigned teams.',
+        );
       }
       if (tlScope.teamIds.length === 0) {
         where.id = '00000000-0000-0000-0000-000000000000';
       } else if (filters.teamId) {
-        where.OR = [{ teamId: filters.teamId }];
+        andClauses.push({ teamId: filters.teamId });
       } else {
-        where.OR = [
-          { teamId: { in: tlScope.teamIds } },
-          ...(tlScope.employeeIds.length > 0
-            ? [{ employeeId: { in: tlScope.employeeIds } }]
-            : []),
-        ];
+        andClauses.push({
+          OR: [
+            { teamId: { in: tlScope.teamIds } },
+            ...(tlScope.employeeIds.length > 0
+              ? [{ employeeId: { in: tlScope.employeeIds } }]
+              : []),
+          ],
+        });
       }
-    } else if (filters.teamId) {
-      where.teamId = filters.teamId;
+      if (filters.employeeId) {
+        andClauses.push({ employeeId: filters.employeeId });
+      }
+    } else {
+      if (filters.teamId) {
+        where.teamId = filters.teamId;
+      }
+      if (filters.employeeId) {
+        where.employeeId = filters.employeeId;
+      }
     }
 
-    if (filters.startDate || filters.endDate) {
+    if (resolvedDates.startUtc || resolvedDates.endUtc) {
       where.lastEvaluatedAt = {
-        ...(filters.startDate ? { gte: new Date(`${filters.startDate}T00:00:00.000Z`) } : {}),
-        ...(filters.endDate ? { lte: new Date(`${filters.endDate}T23:59:59.999Z`) } : {}),
+        ...(resolvedDates.startUtc ? { gte: resolvedDates.startUtc } : {}),
+        ...(resolvedDates.endUtc ? { lte: resolvedDates.endUtc } : {}),
       };
     }
 
     const search = filters.search?.trim();
     if (search) {
-      where.AND = [
-        {
-          OR: [
-            { title: { contains: search, mode: 'insensitive' } },
-            { summary: { contains: search, mode: 'insensitive' } },
-            { ruleCode: { contains: search, mode: 'insensitive' } },
-          ],
-        },
-      ];
+      andClauses.push({
+        OR: [
+          { title: { contains: search, mode: 'insensitive' } },
+          { summary: { contains: search, mode: 'insensitive' } },
+          { ruleCode: { contains: search, mode: 'insensitive' } },
+          { team: { is: { name: { contains: search, mode: 'insensitive' } } } },
+          { employee: { is: { firstName: { contains: search, mode: 'insensitive' } } } },
+          { employee: { is: { lastName: { contains: search, mode: 'insensitive' } } } },
+          { customer: { is: { name: { contains: search, mode: 'insensitive' } } } },
+        ],
+      });
     }
 
-    return where;
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
+    }
+
+    return {
+      where,
+      timezone,
+      targetOrgId,
+      teamIdsScope,
+      startDateKey: resolvedDates.startDateKey,
+      endDateKey: resolvedDates.endDateKey,
+    };
   }
 
   private async findAuthorizedRecommendation(actor: AuthenticatedUser, id: string) {
@@ -1321,7 +1732,7 @@ export class AIRecommendationService {
           team: { select: { name: true } },
           employee: { select: { firstName: true, lastName: true } },
           customer: { select: { name: true } },
-          sourceAnomaly: { select: { title: true, severity: true } },
+          sourceAnomaly: { select: { title: true, severity: true, status: true, ruleCode: true } },
           reviewedByUser: { select: { firstName: true, lastName: true } },
         },
       }),
@@ -1487,6 +1898,97 @@ export class AIRecommendationService {
     }
   }
 
+  private toListRecord(row: {
+    id: string;
+    organizationId: string;
+    organization?: { name: string } | null;
+    teamId: string | null;
+    team?: { name: string } | null;
+    employeeId: string | null;
+    employee?: { firstName: string; lastName: string } | null;
+    customerId: string | null;
+    customer?: { name: string } | null;
+    sourceAnomalyId: string | null;
+    sourceAnomaly?: {
+      title: string;
+      severity: 'LOW' | 'MEDIUM' | 'HIGH';
+      status?: 'OPEN' | 'ACKNOWLEDGED' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
+      ruleCode?: string;
+    } | null;
+    ruleCode: string;
+    ruleVersion: number;
+    category: RecommendationCategory;
+    priority: RecommendationPriority;
+    status: RecommendationStatus;
+    title: string;
+    summary: string;
+    evidenceVersion: number;
+    reportingPeriodStart: Date;
+    reportingPeriodEnd: Date;
+    explanationStatus: RecommendationExplanationStatus;
+    firstGeneratedAt: Date;
+    lastEvaluatedAt: Date;
+    expiresAt: Date;
+    reviewedByUserId: string | null;
+    reviewedByUser?: { firstName: string; lastName: string } | null;
+    reviewedAt: Date | null;
+    implementedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+  }): OperationalRecommendationRecord {
+    const def = RULE_DEF_MAP.get(row.ruleCode);
+    const source: RecommendationGenerationSource = row.sourceAnomalyId
+      ? 'ANOMALY_LINKED'
+      : 'DIRECT_OPERATIONAL';
+
+    return {
+      id: row.id,
+      organizationId: row.organizationId,
+      organizationName: row.organization?.name ?? null,
+      teamId: row.teamId,
+      teamName: row.team?.name ?? null,
+      employeeId: row.employeeId,
+      employeeName: row.employee ? `${row.employee.firstName} ${row.employee.lastName}` : null,
+      customerId: row.customerId,
+      customerName: row.customer?.name ?? null,
+      sourceAnomalyId: row.sourceAnomalyId,
+      sourceAnomalyTitle: row.sourceAnomaly?.title ?? null,
+      sourceAnomalySeverity: row.sourceAnomaly?.severity ?? null,
+      sourceAnomalyStatus: row.sourceAnomaly?.status ?? null,
+      sourceAnomalyRuleCode: row.sourceAnomaly?.ruleCode ?? null,
+      source,
+      ruleCode: row.ruleCode,
+      ruleVersion: row.ruleVersion,
+      category: row.category,
+      priority: row.priority,
+      status: row.status,
+      title: row.title,
+      summary: row.summary,
+      suggestedActionType: def?.suggestedActionType ?? 'OPERATIONAL_REVIEW',
+      suggestedActions: [],
+      metricReferences: [],
+      evidence: {},
+      evidenceVersion: row.evidenceVersion,
+      limitations: [],
+      reportingPeriodStart: row.reportingPeriodStart.toISOString(),
+      reportingPeriodEnd: row.reportingPeriodEnd.toISOString(),
+      aiExplanation: null,
+      explanationStatus: row.explanationStatus,
+      fingerprint: '',
+      firstGeneratedAt: row.firstGeneratedAt.toISOString(),
+      lastEvaluatedAt: row.lastEvaluatedAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+      reviewedByUserId: row.reviewedByUserId,
+      reviewedByName: row.reviewedByUser
+        ? `${row.reviewedByUser.firstName} ${row.reviewedByUser.lastName}`
+        : null,
+      reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+      implementedAt: row.implementedAt ? row.implementedAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
   private toRecord(row: {
     id: string;
     organizationId: string;
@@ -1498,7 +2000,12 @@ export class AIRecommendationService {
     customerId: string | null;
     customer?: { name: string } | null;
     sourceAnomalyId: string | null;
-    sourceAnomaly?: { title: string; severity: 'LOW' | 'MEDIUM' | 'HIGH' } | null;
+    sourceAnomaly?: {
+      title: string;
+      severity: 'LOW' | 'MEDIUM' | 'HIGH';
+      status?: 'OPEN' | 'ACKNOWLEDGED' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
+      ruleCode?: string;
+    } | null;
     ruleCode: string;
     ruleVersion: number;
     category: RecommendationCategory;
@@ -1532,10 +2039,14 @@ export class AIRecommendationService {
     const metricReferences = Array.isArray(evObj.metricReferences)
       ? (evObj.metricReferences as RecommendationMetricReference[])
       : [];
+    const def = RULE_DEF_MAP.get(row.ruleCode);
     const suggestedActionType =
       typeof evObj.suggestedActionType === 'string'
         ? evObj.suggestedActionType
-        : 'OPERATIONAL_REVIEW';
+        : def?.suggestedActionType ?? 'OPERATIONAL_REVIEW';
+    const source: RecommendationGenerationSource = row.sourceAnomalyId
+      ? 'ANOMALY_LINKED'
+      : 'DIRECT_OPERATIONAL';
 
     return {
       id: row.id,
@@ -1550,8 +2061,12 @@ export class AIRecommendationService {
       sourceAnomalyId: row.sourceAnomalyId,
       sourceAnomalyTitle: row.sourceAnomaly?.title ?? null,
       sourceAnomalySeverity: row.sourceAnomaly?.severity ?? null,
+      sourceAnomalyStatus: row.sourceAnomaly?.status ?? null,
+      sourceAnomalyRuleCode: row.sourceAnomaly?.ruleCode ?? null,
+      source,
       ruleCode: row.ruleCode,
       ruleVersion: row.ruleVersion,
+      ruleDefinition: def ? toRuleSummary(def) : undefined,
       category: row.category,
       priority: row.priority,
       status: row.status,

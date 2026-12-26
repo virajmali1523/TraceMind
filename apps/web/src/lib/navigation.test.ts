@@ -26,7 +26,7 @@ test('role-based navigation preserves strict permissions and avoids empty or dup
   const tlHrefs = getAuthorizedNavItems(SystemRole.TEAM_LEADER).map((i) => i.href);
   assert.equal(tlHrefs.includes('/platform/organizations'), false);
   assert.equal(tlHrefs.includes('/platform/users'), false);
-  assert.equal(tlHrefs.includes('/settings'), false);
+  assert.equal(tlHrefs.includes('/settings'), true);
   assert.equal(tlHrefs.includes('/analytics#activity'), true);
 
   const saHrefs = getAuthorizedNavItems(SystemRole.SUPER_ADMIN).map((i) => i.href);

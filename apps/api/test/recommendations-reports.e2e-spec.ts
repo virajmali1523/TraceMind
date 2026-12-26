@@ -519,37 +519,71 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
   });
 
   const filterRecs = (where: Record<string, unknown> | undefined) => {
-    return recStore.filter((row) => {
-      if (!where) return true;
-      if (where.organizationId && row.organizationId !== where.organizationId) return false;
-      if (where.teamId && typeof where.teamId === 'string' && row.teamId !== where.teamId) return false;
+    const matchClause = (row: Record<string, unknown>, clause: Record<string, unknown>): boolean => {
+      if (clause.id && row.id !== clause.id) return false;
+      if (clause.organizationId && row.organizationId !== clause.organizationId) return false;
+      if (clause.teamId && typeof clause.teamId === 'string' && row.teamId !== clause.teamId) return false;
       if (
-        where.teamId &&
-        typeof where.teamId === 'object' &&
-        Array.isArray((where.teamId as { in?: string[] }).in) &&
-        !(where.teamId as { in: string[] }).in.includes(String(row.teamId ?? ''))
+        clause.teamId &&
+        typeof clause.teamId === 'object' &&
+        Array.isArray((clause.teamId as { in?: string[] }).in) &&
+        !(clause.teamId as { in: string[] }).in.includes(String(row.teamId ?? ''))
       ) {
         return false;
       }
-      if (where.category && row.category !== where.category) return false;
-      if (where.priority && row.priority !== where.priority) return false;
-      if (where.status && typeof where.status === 'string' && row.status !== where.status) return false;
-      if (Array.isArray(where.OR)) {
-        const matched = where.OR.some((clause: Record<string, unknown>) => {
-          if (clause.teamId && typeof clause.teamId === 'object') {
-            return ((clause.teamId as { in?: string[] }).in ?? []).includes(String(row.teamId ?? ''));
-          }
-          if (clause.employeeId && typeof clause.employeeId === 'object') {
-            return ((clause.employeeId as { in?: string[] }).in ?? []).includes(
-              String(row.employeeId ?? ''),
+      if (clause.employeeId && typeof clause.employeeId === 'string' && row.employeeId !== clause.employeeId) {
+        return false;
+      }
+      if (
+        clause.employeeId &&
+        typeof clause.employeeId === 'object' &&
+        Array.isArray((clause.employeeId as { in?: string[] }).in) &&
+        !(clause.employeeId as { in: string[] }).in.includes(String(row.employeeId ?? ''))
+      ) {
+        return false;
+      }
+      if (clause.ruleCode && row.ruleCode !== clause.ruleCode) return false;
+      if (clause.category && row.category !== clause.category) return false;
+      if (clause.priority && row.priority !== clause.priority) return false;
+      if (clause.status && typeof clause.status === 'string' && row.status !== clause.status) return false;
+      if (clause.sourceAnomalyId !== undefined) {
+        if (clause.sourceAnomalyId === null && row.sourceAnomalyId !== null) return false;
+        if (
+          typeof clause.sourceAnomalyId === 'object' &&
+          clause.sourceAnomalyId !== null &&
+          (clause.sourceAnomalyId as { not?: null }).not === null &&
+          row.sourceAnomalyId === null
+        ) {
+          return false;
+        }
+      }
+      if (clause.lastEvaluatedAt && typeof clause.lastEvaluatedAt === 'object') {
+        const range = clause.lastEvaluatedAt as { gte?: Date; lte?: Date };
+        const t = new Date(row.lastEvaluatedAt as Date).getTime();
+        if (range.gte && t < range.gte.getTime()) return false;
+        if (range.lte && t > range.lte.getTime()) return false;
+      }
+      if (Array.isArray(clause.OR)) {
+        const matched = clause.OR.some((sub: Record<string, unknown>) => {
+          if (sub.teamId || sub.employeeId) return matchClause(row, sub);
+          if (sub.title && typeof sub.title === 'object') {
+            const needle = String((sub.title as { contains?: string }).contains ?? '').toLowerCase();
+            return (
+              String(row.title ?? '').toLowerCase().includes(needle) ||
+              String(row.summary ?? '').toLowerCase().includes(needle) ||
+              String(row.ruleCode ?? '').toLowerCase().includes(needle)
             );
           }
           return false;
         });
         if (!matched) return false;
       }
+      if (Array.isArray(clause.AND)) {
+        return clause.AND.every((sub: Record<string, unknown>) => matchClause(row, sub));
+      }
       return true;
-    });
+    };
+    return recStore.filter((row) => (!where ? true : matchClause(row, where)));
   };
 
   const signToken = (user: (typeof users)[number]) =>
@@ -605,14 +639,20 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
         }),
       },
       teamMember: {
-        findMany: jest.fn(async ({ where }: { where?: { teamId?: { in?: string[] } } }) =>
-          (where?.teamId?.in ?? []).includes(TEAM_1_ID) ? [{ userId: IDS.emp1 }] : [],
-        ),
+        findMany: jest.fn(async ({ where }: { where?: { teamId?: { in?: string[] }; userId?: string } }) => {
+          if (where?.userId) {
+            return where.userId === IDS.emp1 ? [{ teamId: TEAM_1_ID, userId: IDS.emp1 }] : [];
+          }
+          return (where?.teamId?.in ?? []).includes(TEAM_1_ID) ? [{ userId: IDS.emp1 }] : [];
+        }),
       },
       user: {
-        findFirst: jest.fn(async ({ where }: { where: { id: string } }) =>
-          users.find((u) => u.id === where.id) ?? null,
-        ),
+        findFirst: jest.fn(async ({ where }: { where: { id: string; organizationId?: string } }) => {
+          const found = users.find((u) => u.id === where.id) ?? null;
+          if (!found) return null;
+          if (where.organizationId && found.organizationId !== where.organizationId) return null;
+          return found;
+        }),
         findUnique: jest.fn(async ({ where }: { where: { id: string } }) =>
           users.find((u) => u.id === where.id) ?? null,
         ),
@@ -710,6 +750,11 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
           });
           return row ? hydrateRec(row) : null;
         }),
+        findFirstOrThrow: jest.fn(async ({ where }: { where: { id: string } }) => {
+          const row = recStore.find((r) => r.id === where.id);
+          if (!row) throw new Error('NotFound');
+          return hydrateRec(row);
+        }),
         findMany: jest.fn(async ({ where }: { where?: Record<string, unknown> }) =>
           filterRecs(where).map(hydrateRec),
         ),
@@ -735,7 +780,22 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
           recStore[idx] = { ...recStore[idx], ...data, updatedAt: new Date() };
           return hydrateRec(recStore[idx]);
         }),
-        updateMany: jest.fn(async () => ({ count: 0 })),
+        updateMany: jest.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id: string; status?: RecommendationStatus };
+            data: Record<string, unknown>;
+          }) => {
+            const idx = recStore.findIndex(
+              (r) => r.id === where.id && (!where.status || r.status === where.status),
+            );
+            if (idx < 0) return { count: 0 };
+            recStore[idx] = { ...recStore[idx], ...data, updatedAt: new Date() };
+            return { count: 1 };
+          },
+        ),
       },
       recommendationReviewEvent: {
         findMany: jest.fn(async ({ where }: { where: { recommendationId: string } }) =>
@@ -825,6 +885,30 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
           reportStore[idx] = { ...reportStore[idx], ...data, updatedAt: new Date() };
           return hydrateReport(reportStore[idx]);
         }),
+        updateMany: jest.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { id?: string; generationStatus?: { in?: string[] }; deletedAt?: null };
+            data: Record<string, unknown>;
+          }) => {
+            let count = 0;
+            reportStore.forEach((r, idx) => {
+              if (where.id && r.id !== where.id) return;
+              if (where.deletedAt === null && r.deletedAt !== null) return;
+              if (
+                where.generationStatus?.in &&
+                !where.generationStatus.in.includes(String(r.generationStatus))
+              ) {
+                return;
+              }
+              reportStore[idx] = { ...r, ...data, updatedAt: new Date() };
+              count += 1;
+            });
+            return { count };
+          },
+        ),
       },
       intelligenceReportFile: {
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -1045,6 +1129,57 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
       .set('Authorization', `Bearer ${orgAdminToken}`)
       .expect(200);
     expect(hist.body.data.length).toBeGreaterThanOrEqual(2);
+
+    // Phase 2C.3.15: Optimistic concurrency (409 on stale expectedStatus)
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/intelligence/recommendations/${IDS.recTeam1Id}/status`)
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .send({
+        status: 'OPEN',
+        expectedStatus: 'ACKNOWLEDGED',
+        notes: 'Attempting stale reopen.',
+      })
+      .expect(409);
+
+    // Phase 2C.3.15: SUPER_ADMIN blocked, inverted dates return 400, lightweight list vs full detail
+    const saToken = signToken(users[0]!);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/recommendations/overview')
+      .set('Authorization', `Bearer ${saToken}`)
+      .expect(403);
+
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/recommendations?startDate=2026-12-20&endDate=2026-12-10')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(400);
+
+    const oaList = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/recommendations?priority=HIGH')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(200);
+    expect(oaList.body.data.items.length).toBeGreaterThanOrEqual(1);
+    expect(oaList.body.data.items[0].evidence).toEqual({});
+
+    const oaDetail = await request(app!.getHttpServer())
+      .get(`/api/v1/intelligence/recommendations/${IDS.recTeam1Id}`)
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(200);
+    expect(oaDetail.body.data.ruleDefinition?.ruleCode).toBe('REVIEW_REPEATED_LATE_ATTENDANCE');
+    expect(oaDetail.body.data.metricReferences.length).toBeGreaterThan(0);
+
+    const ovFiltered = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/recommendations/overview?source=DIRECT_OPERATIONAL')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(200);
+    expect(ovFiltered.body.data.byStatus).toBeDefined();
+    expect(ovFiltered.body.data.bySource).toBeDefined();
+    expect(ovFiltered.body.data.recentTrend.length).toBeGreaterThanOrEqual(1);
+
+    const rulesRes = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/recommendation-rules')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(200);
+    expect(rulesRes.body.data).toHaveLength(17);
   });
 
   it('rejects unsafe Gemini recommendation narratives (e.g. termination/salary or unbound numbers) via SYSTEM_FALLBACK and supports Discuss handoff', async () => {
@@ -1222,5 +1357,124 @@ describe('Smart Recommendations & AI Reports (e2e)', () => {
     expect(repJson).toContain('Team 1 Attendance Report');
     expect(repJson).not.toContain('Org A Executive Report');
     expect(repJson).not.toContain('Org B Report');
+  });
+
+  it('Phase 2C.3.16: serves role-scoped /reports/overview KPIs, rejects invalid dates & forged filters, and enforces retry/delete ownership', async () => {
+    tlAssignedTeams = [TEAM_1_ID];
+    const superToken = signToken(users[0]!);
+    const orgAdminToken = signToken(users[1]!);
+    const tlToken = signToken(users[2]!);
+    const fieldToken = signToken(users[3]!);
+
+    // Unauthenticated, SUPER_ADMIN, and FIELD_AGENT rejected cleanly
+    await request(app!.getHttpServer()).get('/api/v1/intelligence/reports/overview').expect(401);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/reports/overview')
+      .set('Authorization', `Bearer ${superToken}`)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/reports/overview')
+      .set('Authorization', `Bearer ${fieldToken}`)
+      .expect(403);
+
+    // OA sees Org A reports (Team 1 + Org-wide), excludes Org B
+    const oaOv = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/reports/overview?days=30')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(200);
+    expect(oaOv.body.data.totalReports).toBeGreaterThanOrEqual(2);
+    expect(oaOv.body.data.completedCount).toBeGreaterThanOrEqual(2);
+
+    // TL sees only Team 1 report in overview
+    const tlOv = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/reports/overview?days=30')
+      .set('Authorization', `Bearer ${tlToken}`)
+      .expect(200);
+    expect(tlOv.body.data.totalReports).toBe(1);
+
+    // Inverted date filter and unauthorized TL scopeType rejected cleanly
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/reports?startDate=2026-12-20&endDate=2026-12-01')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(400);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/reports?scopeType=ORGANIZATION')
+      .set('Authorization', `Bearer ${tlToken}`)
+      .expect(403);
+
+    // Forged cross-org employeeId in POST /reports/generate rejected cleanly
+    await request(app!.getHttpServer())
+      .post('/api/v1/intelligence/reports/generate')
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .send({
+        reportType: 'ATTENDANCE',
+        cadence: 'WEEKLY',
+        employeeId: randomUUID(),
+      })
+      .expect(403);
+
+    // Retrying a COMPLETED report fails with 400
+    await request(app!.getHttpServer())
+      .post(`/api/v1/intelligence/reports/${IDS.repTeam1Id}/retry`)
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(400);
+
+    // Create a temporary FAILED report owned by Org Admin: TL denied delete (403), OA retry transitions to QUEUED (202), OA delete works (200)
+    const tmpFailId = randomUUID();
+    reportStore.push({
+      id: tmpFailId,
+      reportType: IntelligenceReportType.ATTENDANCE,
+      generationMode: AIBriefingGenerationMode.ON_DEMAND,
+      scopeType: AIBriefingScopeType.TEAM,
+      cadence: AIBriefingType.WEEKLY,
+      organizationId: ORG_A_ID,
+      teamId: TEAM_1_ID,
+      requestedByUserId: IDS.orgAdmin,
+      title: 'Temp Failed Report',
+      periodStartKey: '2026-12-10',
+      periodEndKey: '2026-12-17',
+      isPartialPeriod: false,
+      timezone: 'Asia/Kolkata',
+      filters: null,
+      reportSnapshot: null,
+      narrativeContent: null,
+      dataSources: [],
+      limitations: [],
+      generationStatus: IntelligenceReportStatus.FAILED,
+      isSystemFallback: true,
+      jobId: null,
+      provider: null,
+      model: null,
+      tokenUsage: null,
+      latencyMs: null,
+      errorCode: 'TEST_ERR',
+      errorMessage: 'Transient error',
+      generatedAt: null,
+      expiresAt: null,
+      deletedAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await request(app!.getHttpServer())
+      .delete(`/api/v1/intelligence/reports/${tmpFailId}`)
+      .set('Authorization', `Bearer ${tlToken}`)
+      .expect(403);
+
+    const retryRes = await request(app!.getHttpServer())
+      .post(`/api/v1/intelligence/reports/${tmpFailId}/retry`)
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(202);
+    expect(retryRes.body.data.report.generationStatus).toBe('QUEUED');
+
+    await request(app!.getHttpServer())
+      .delete(`/api/v1/intelligence/reports/${tmpFailId}`)
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(200);
+
+    await request(app!.getHttpServer())
+      .get(`/api/v1/intelligence/reports/${tmpFailId}`)
+      .set('Authorization', `Bearer ${orgAdminToken}`)
+      .expect(404);
   });
 });

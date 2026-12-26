@@ -60,7 +60,7 @@ test.describe('TraceMind Browser E2E — Role Auth, Security, Intelligence & Exp
     await loginViaUi(page, fixtures.users.superAdmin.email, fixtures.password);
     await expect(page).toHaveURL(/\/dashboard/);
 
-    await page.goto('/settings');
+    await page.goto('/settings?tab=ai');
     await expect(page.getByText('AI Intelligence Administration & Usage Quotas')).toBeVisible();
     await expect(page.getByText(/Platform AI service health/i)).toBeVisible();
 
@@ -102,8 +102,8 @@ test.describe('TraceMind Browser E2E — Role Auth, Security, Intelligence & Exp
     await loginViaUi(page, fixtures.users.orgAdmin.email, fixtures.password);
     await expect(page).toHaveURL(/\/dashboard/);
 
-    // Verify Org Admin AI Administration on /settings
-    await page.goto('/settings');
+    // Verify Org Admin AI Administration on /settings?tab=ai
+    await page.goto('/settings?tab=ai');
     await expect(page.getByText('AI Intelligence Administration & Usage Quotas')).toBeVisible();
     await expect(page.getByText(/Organization AI usage telemetry/i)).toBeVisible();
 
@@ -222,7 +222,7 @@ test.describe('TraceMind Browser E2E — Role Auth, Security, Intelligence & Exp
     }
 
     // Verify AI Administration token records increased from real usage
-    await page.goto('/settings');
+    await page.goto('/settings?tab=ai');
     await expect(page.getByText('AI Intelligence Administration & Usage Quotas')).toBeVisible();
 
     expect(errors).toEqual([]);

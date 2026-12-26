@@ -845,6 +845,329 @@ export function OperationalBriefingsWorkspaceSkeleton() {
   );
 }
 
+export function AnomalyListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Loading operational anomalies" className="space-y-2.5">
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div
+          key={idx}
+          aria-hidden="true"
+          className="rounded-lg border border-border/80 bg-surface p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Skeleton className="h-4 w-16 rounded-md" />
+              <Skeleton className="h-4 w-14 rounded-md" />
+            </div>
+            <Skeleton className="h-3 w-8" />
+          </div>
+          <Skeleton className="h-3.5 w-11/12" />
+          <Skeleton className="h-3 w-4/5" />
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-3 w-32" />
+            <Skeleton className="h-3 w-20" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function AnomalyDetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading anomaly details" className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            <Skeleton className="h-5 w-16 rounded-md" />
+            <Skeleton className="h-5 w-16 rounded-md" />
+            <Skeleton className="h-5 w-24 rounded-md" />
+            <Skeleton className="h-5 w-32 rounded-md" />
+          </div>
+          <Skeleton className="h-6 w-80 max-w-full" />
+          <Skeleton className="h-3.5 w-64 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-36" />
+        </div>
+      </div>
+      <div className="rounded-xl border border-border bg-surface-subtle/35 p-4 space-y-2">
+        <Skeleton className="h-3.5 w-48" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="rounded-xl border border-border p-4 space-y-2">
+          <Skeleton className="h-3.5 w-32" />
+          <TextSkeleton lines={3} />
+        </div>
+        <div className="rounded-xl border border-border p-4 space-y-2">
+          <Skeleton className="h-3.5 w-36" />
+          <TextSkeleton lines={3} />
+        </div>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="rounded-xl border border-border p-4 space-y-2">
+          <Skeleton className="h-3.5 w-32" />
+          <TextSkeleton lines={3} />
+        </div>
+        <div className="rounded-xl border border-border p-4 space-y-2">
+          <Skeleton className="h-3.5 w-40" />
+          <TextSkeleton lines={3} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AnomaliesWorkspaceSkeleton() {
+  return (
+    <LoadingRegion label="Loading anomaly detection workspace" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+        <div className="space-y-1.5">
+          <Skeleton className="h-5 w-56" />
+          <Skeleton className="h-3.5 w-80 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-28" />
+        </div>
+      </div>
+      <KpiCardSkeleton count={4} compact />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ChartSkeleton heightClass="h-44" titleWidth="w-44" />
+        <ChartSkeleton heightClass="h-44" titleWidth="w-40" />
+      </div>
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        <div className="w-full shrink-0 rounded-xl border border-border bg-surface p-3.5 xl:w-[380px] 2xl:w-[400px] space-y-3">
+          <Skeleton className="h-9 w-full rounded-lg" />
+          <div className="grid grid-cols-2 gap-2">
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+          </div>
+          <AnomalyListSkeleton rows={4} />
+        </div>
+        <div className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-5">
+          <AnomalyDetailSkeleton />
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function RecommendationListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Loading operational recommendations" className="space-y-2.5">
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div
+          key={idx}
+          aria-hidden="true"
+          className="rounded-lg border border-border/80 bg-surface p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Skeleton className="h-4 w-16 rounded-md" />
+              <Skeleton className="h-4 w-16 rounded-md" />
+            </div>
+            <Skeleton className="h-3 w-14" />
+          </div>
+          <Skeleton className="h-3.5 w-11/12" />
+          <Skeleton className="h-3 w-4/5" />
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-3 w-36" />
+            <Skeleton className="h-3 w-20" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function RecommendationDetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading recommendation details" className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            <Skeleton className="h-5 w-16 rounded-md" />
+            <Skeleton className="h-5 w-16 rounded-md" />
+            <Skeleton className="h-5 w-24 rounded-md" />
+            <Skeleton className="h-5 w-32 rounded-md" />
+          </div>
+          <Skeleton className="h-6 w-80 max-w-full" />
+          <Skeleton className="h-3.5 w-64 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-32" />
+        </div>
+      </div>
+      <div className="rounded-xl border border-border bg-surface-subtle/35 p-4 space-y-2">
+        <Skeleton className="h-3.5 w-52" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+      </div>
+      <div className="rounded-xl border border-border p-4 space-y-2">
+        <Skeleton className="h-3.5 w-44" />
+        <TextSkeleton lines={3} />
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="rounded-xl border border-border p-4 space-y-2">
+          <Skeleton className="h-3.5 w-36" />
+          <TextSkeleton lines={3} />
+        </div>
+        <div className="rounded-xl border border-border p-4 space-y-2">
+          <Skeleton className="h-3.5 w-36" />
+          <TextSkeleton lines={3} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SmartRecommendationsWorkspaceSkeleton() {
+  return (
+    <LoadingRegion label="Loading smart recommendations workspace" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+        <div className="space-y-1.5">
+          <Skeleton className="h-5 w-60" />
+          <Skeleton className="h-3.5 w-80 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-28" />
+          <ButtonSkeleton size="sm" width="w-24" />
+          <ButtonSkeleton size="sm" width="w-28" />
+        </div>
+      </div>
+      <KpiCardSkeleton count={4} compact />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ChartSkeleton heightClass="h-44" titleWidth="w-44" />
+        <ChartSkeleton heightClass="h-44" titleWidth="w-40" />
+      </div>
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        <div className="w-full shrink-0 rounded-xl border border-border bg-surface p-3.5 xl:w-[380px] 2xl:w-[400px] space-y-3">
+          <Skeleton className="h-9 w-full rounded-lg" />
+          <div className="grid grid-cols-2 gap-2">
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+          </div>
+          <RecommendationListSkeleton rows={4} />
+        </div>
+        <div className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-5">
+          <RecommendationDetailSkeleton />
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
+export function ReportHistorySkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="Loading report history" className="space-y-2.5">
+      {Array.from({ length: rows }).map((_, idx) => (
+        <div
+          key={idx}
+          aria-hidden="true"
+          className="rounded-lg border border-border/80 bg-surface p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Skeleton className="h-4 w-20 rounded-md" />
+              <Skeleton className="h-4 w-16 rounded-md" />
+            </div>
+            <Skeleton className="h-3 w-20" />
+          </div>
+          <Skeleton className="h-4 w-11/12" />
+          <div className="flex items-center justify-between gap-2">
+            <Skeleton className="h-3 w-36" />
+            <Skeleton className="h-3 w-16" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ReportDetailSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading report details" className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            <Skeleton className="h-5 w-20 rounded-md" />
+            <Skeleton className="h-5 w-36 rounded-md" />
+            <Skeleton className="h-5 w-24 rounded-md" />
+          </div>
+          <Skeleton className="h-6 w-80 max-w-full" />
+          <Skeleton className="h-3.5 w-64 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-16" />
+          <ButtonSkeleton size="sm" width="w-16" />
+          <ButtonSkeleton size="sm" width="w-16" />
+          <ButtonSkeleton size="sm" width="w-28" />
+        </div>
+      </div>
+      <div className="rounded-xl border border-border bg-surface-subtle/35 p-4 space-y-2">
+        <Skeleton className="h-3.5 w-40" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+      </div>
+      <KpiCardSkeleton count={6} columnsClass="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" compact />
+      <ChartSkeleton heightClass="h-44" titleWidth="w-44" />
+    </div>
+  );
+}
+
+export function AIReportsWorkspaceSkeleton() {
+  return (
+    <LoadingRegion label="Loading AI reports workspace" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+        <div className="space-y-1.5">
+          <Skeleton className="h-5 w-60" />
+          <Skeleton className="h-3.5 w-80 max-w-full" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonSkeleton size="sm" width="w-32" />
+          <ButtonSkeleton size="sm" width="w-28" />
+        </div>
+      </div>
+      <KpiCardSkeleton count={4} compact />
+      <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <Skeleton className="h-4 w-44" />
+        <FilterBarSkeleton inputs={4} className="border-0 p-0" />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ChartSkeleton heightClass="h-44" titleWidth="w-44" />
+        <ChartSkeleton heightClass="h-44" titleWidth="w-40" />
+      </div>
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        <div className="w-full shrink-0 rounded-xl border border-border bg-surface p-3.5 xl:w-[380px] 2xl:w-[400px] space-y-3">
+          <Skeleton className="h-9 w-full rounded-lg" />
+          <div className="grid grid-cols-2 gap-2">
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+            <Skeleton className="h-9 w-full rounded-lg" />
+          </div>
+          <ReportHistorySkeleton rows={4} />
+        </div>
+        <div className="min-w-0 flex-1 rounded-xl border border-border bg-surface p-5">
+          <ReportDetailSkeleton />
+        </div>
+      </div>
+    </LoadingRegion>
+  );
+}
+
 export function IntelligenceWorkspaceSkeleton({
   mode = 'chat',
 }: {
@@ -855,109 +1178,64 @@ export function IntelligenceWorkspaceSkeleton({
   }
 
   if (mode === 'anomalies') {
-    return (
-      <LoadingRegion label="Loading anomaly detection workspace" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
-          <div className="space-y-1.5">
-            <Skeleton className="h-5 w-48" />
-            <Skeleton className="h-3.5 w-72 max-w-full" />
-          </div>
-          <div className="flex gap-2">
-            <ButtonSkeleton size="sm" width="w-24" />
-            <ButtonSkeleton size="sm" width="w-28" />
-          </div>
-        </div>
-        <KpiCardSkeleton count={4} compact />
-        <div className="grid gap-4 lg:grid-cols-2">
-          <ChartSkeleton heightClass="h-44" titleWidth="w-40" />
-          <ChartSkeleton heightClass="h-44" titleWidth="w-40" />
-        </div>
-        <div className="flex flex-col gap-4 lg:flex-row">
-          <div className="w-full shrink-0 lg:w-96">
-            <ListSkeleton rows={4} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <ReportPreviewSkeleton />
-          </div>
-        </div>
-      </LoadingRegion>
-    );
+    return <AnomaliesWorkspaceSkeleton />;
   }
 
   if (mode === 'recommendations') {
-    return (
-      <LoadingRegion label="Loading smart recommendations" className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
-          <div className="space-y-1.5">
-            <Skeleton className="h-5 w-56" />
-            <Skeleton className="h-3.5 w-80 max-w-full" />
-          </div>
-          <ButtonSkeleton size="sm" width="w-36" />
-        </div>
-        <KpiCardSkeleton count={4} compact />
-        <FilterBarSkeleton inputs={4} />
-        <div className="grid gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <ListSkeleton rows={4} />
-          </div>
-          <div className="lg:col-span-7">
-            <ReportPreviewSkeleton />
-          </div>
-        </div>
-      </LoadingRegion>
-    );
+    return <SmartRecommendationsWorkspaceSkeleton />;
   }
 
   if (mode === 'reports') {
-    return (
-      <LoadingRegion label="Loading AI reports workspace" className="space-y-5">
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
-          <Skeleton className="h-5 w-56" />
-          <FilterBarSkeleton inputs={4} className="border-0 p-0" />
-        </div>
-        <div className="grid gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-4">
-            <ListSkeleton rows={4} />
-          </div>
-          <div className="lg:col-span-8">
-            <ReportPreviewSkeleton />
-          </div>
-        </div>
-      </LoadingRegion>
-    );
+    return <AIReportsWorkspaceSkeleton />;
   }
 
   return <OperationalBriefingsWorkspaceSkeleton />;
+}
+
+export function NotificationDropdownSkeleton({ rows = 3 }: { rows?: number }) {
+  return <ListSkeleton rows={rows} compact label="Loading notifications" />;
+}
+
+export function NotificationCenterSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <LoadingRegion label="Loading notification center" className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4">
+        <div className="space-y-1.5">
+          <Skeleton className="h-5 w-44" />
+          <Skeleton className="h-3.5 w-64 max-w-full" />
+        </div>
+        <ButtonSkeleton size="sm" width="w-32" />
+      </div>
+      <FilterBarSkeleton inputs={2} className="border-0 p-0" />
+      <ListSkeleton rows={rows} label="Loading notifications list" />
+    </LoadingRegion>
+  );
 }
 
 export function SettingsSkeleton({ isAdmin = true }: { isAdmin?: boolean }) {
   return (
     <LoadingRegion label="Loading settings and audit logs" className="space-y-6">
       <PageHeaderSkeleton withAction={false} />
-      {isAdmin ? (
-        <Card>
-          <CardHeader className="space-y-1.5">
-            <Skeleton className="h-5 w-52" />
-            <Skeleton className="h-3.5 w-72 max-w-full" />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <FormSkeleton fields={4} twoColumn />
-            <ButtonSkeleton width="w-36" />
-          </CardContent>
-        </Card>
-      ) : null}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-10 w-56 rounded-lg" />
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          <Skeleton className="h-9 w-full" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
-          <Skeleton className="h-11 w-full" />
-        </CardContent>
-      </Card>
+      <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
+        <div className="space-y-2 rounded-xl border border-border bg-surface p-3">
+          <Skeleton className="h-9 w-full rounded-lg" />
+          <Skeleton className="h-9 w-full rounded-lg" />
+          <Skeleton className="h-9 w-full rounded-lg" />
+          {isAdmin ? <Skeleton className="h-9 w-full rounded-lg" /> : null}
+        </div>
+        <div className="space-y-6">
+          <Card>
+            <CardHeader className="space-y-1.5">
+              <Skeleton className="h-5 w-52" />
+              <Skeleton className="h-3.5 w-72 max-w-full" />
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <FormSkeleton fields={4} twoColumn />
+              <ButtonSkeleton width="w-36" />
+            </CardContent>
+          </Card>
+        </div>
+      </div>
     </LoadingRegion>
   );
 }

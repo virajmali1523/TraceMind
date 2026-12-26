@@ -89,7 +89,12 @@ export function DataTable<T>({
           className="tm-shimmer absolute inset-x-0 top-0 z-10 h-0.5"
         />
       ) : null}
-      <div className="overflow-x-auto">
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Scrollable data table"
+        className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
         <table className="w-full border-collapse text-left text-sm">
           <thead className="border-b border-border bg-surface-subtle/70 text-xs font-semibold uppercase tracking-wider text-muted">
             <tr>
@@ -144,6 +149,7 @@ export function DataTable<T>({
               type="button"
               variant="outline"
               size="sm"
+              className="min-h-9"
               disabled={pagination.page <= 1}
               onClick={() => pagination.onPageChange(pagination.page - 1)}
             >
@@ -153,6 +159,7 @@ export function DataTable<T>({
               type="button"
               variant="outline"
               size="sm"
+              className="min-h-9"
               disabled={pagination.page >= totalPages}
               onClick={() => pagination.onPageChange(pagination.page + 1)}
             >

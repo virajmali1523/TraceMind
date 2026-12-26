@@ -452,8 +452,12 @@ describe('Operational Anomaly Detection Engine (e2e)', () => {
           });
           return row ? hydrateAnomaly(row) : null;
         }),
-        findFirstOrThrow: jest.fn(async ({ where }: { where: { fingerprint: string } }) => {
-          const row = anomalyStore.find((r) => r.fingerprint === where.fingerprint)!;
+        findFirstOrThrow: jest.fn(async ({ where }: { where: { fingerprint?: string; id?: string } }) => {
+          const row = anomalyStore.find((r) => {
+            if (where.id && r.id !== where.id) return false;
+            if (where.fingerprint && r.fingerprint !== where.fingerprint) return false;
+            return true;
+          })!;
           return hydrateAnomaly(row);
         }),
         findMany: jest.fn(async ({ where }: { where?: Record<string, unknown> }) =>
@@ -479,6 +483,17 @@ describe('Operational Anomaly Detection Engine (e2e)', () => {
           const idx = anomalyStore.findIndex((r) => r.id === where.id);
           anomalyStore[idx] = { ...anomalyStore[idx], ...data, updatedAt: new Date() };
           return hydrateAnomaly(anomalyStore[idx]!);
+        }),
+        updateMany: jest.fn(async ({ where, data }: { where: { id?: string; status?: AnomalyStatus }; data: Record<string, unknown> }) => {
+          let count = 0;
+          for (let i = 0; i < anomalyStore.length; i += 1) {
+            const r = anomalyStore[i]!;
+            if (where.id && r.id !== where.id) continue;
+            if (where.status && r.status !== where.status) continue;
+            anomalyStore[i] = { ...r, ...data, updatedAt: new Date() };
+            count += 1;
+          }
+          return { count };
         }),
       },
       anomalyReviewEvent: {
@@ -597,9 +612,54 @@ describe('Operational Anomaly Detection Engine (e2e)', () => {
       .set('Authorization', `Bearer ${tlToken}`)
       .expect(403);
     tlAssignedTeams = [TEAM_1_ID];
+
+    // Super Admin is blocked from tenant anomaly endpoints
+    const superToken = signToken(users[0]!);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/anomalies/overview')
+      .set('Authorization', `Bearer ${superToken}`)
+      .expect(403);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/anomalies')
+      .set('Authorization', `Bearer ${superToken}`)
+      .expect(403);
+
+    // Inverted date range is rejected with 400
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/anomalies?startDate=2026-12-20&endDate=2026-12-10')
+      .set('Authorization', `Bearer ${orgToken}`)
+      .expect(400);
+    await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/anomalies/overview?startDate=2026-12-20&endDate=2026-12-10')
+      .set('Authorization', `Bearer ${orgToken}`)
+      .expect(400);
+
+    // List projection omits heavy evidence while detail endpoint preserves full evidence & ruleDefinition
+    const oaListRes = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/anomalies')
+      .set('Authorization', `Bearer ${orgToken}`)
+      .expect(200);
+    expect(oaListRes.body.data.items.length).toBeGreaterThan(0);
+    expect(oaListRes.body.data.items[0].evidence).toEqual({});
+    expect(oaListRes.body.data.items[0].aiExplanation).toBeNull();
+
+    const oaDetailRes = await request(app!.getHttpServer())
+      .get(`/api/v1/intelligence/anomalies/${IDS.anomTeam1Id}`)
+      .set('Authorization', `Bearer ${orgToken}`)
+      .expect(200);
+    expect(oaDetailRes.body.data.evidence.sampleSize).toBe(8);
+    expect(oaDetailRes.body.data.ruleDefinition?.name).toBe('Repeated Late Attendance');
+
+    // Overview reflects filtered subset (e.g. severity=HIGH)
+    const filteredOvRes = await request(app!.getHttpServer())
+      .get('/api/v1/intelligence/anomalies/overview?severity=HIGH')
+      .set('Authorization', `Bearer ${orgToken}`)
+      .expect(200);
+    expect(filteredOvRes.body.data.totalAnomalies).toBe(1);
+    expect(filteredOvRes.body.data.bySeverity.find((s: { severity: string }) => s.severity === 'MEDIUM')?.count).toBe(0);
   });
 
-  it('validates lifecycle status transitions, review notes, audit history, and reopening', async () => {
+  it('validates lifecycle status transitions, review notes, audit history, concurrency, and reopening', async () => {
     const orgToken = signToken(users[1]!);
 
     await request(app!.getHttpServer())
@@ -608,10 +668,21 @@ describe('Operational Anomaly Detection Engine (e2e)', () => {
       .send({ status: 'RESOLVED' })
       .expect(400);
 
+    // Stale expectedStatus returns 409 Conflict
     await request(app!.getHttpServer())
       .patch(`/api/v1/intelligence/anomalies/${IDS.anomTeam1Id}/status`)
       .set('Authorization', `Bearer ${orgToken}`)
-      .send({ status: 'ACKNOWLEDGED', reviewNotes: 'Reviewing morning traffic delays' })
+      .send({
+        status: 'ACKNOWLEDGED',
+        expectedStatus: 'UNDER_REVIEW',
+        reviewNotes: 'Stale UI state test',
+      })
+      .expect(409);
+
+    await request(app!.getHttpServer())
+      .patch(`/api/v1/intelligence/anomalies/${IDS.anomTeam1Id}/status`)
+      .set('Authorization', `Bearer ${orgToken}`)
+      .send({ status: 'ACKNOWLEDGED', expectedStatus: 'OPEN', reviewNotes: 'Reviewing morning traffic delays' })
       .expect(200);
 
     await request(app!.getHttpServer())
@@ -735,12 +806,23 @@ describe('Operational Anomaly Detection Engine (e2e)', () => {
 
     jest.restoreAllMocks();
 
-    // Discuss with AI opens scoped conversation
+    // Discuss with AI opens scoped conversation with sanitized anomaly evidence & entity filters
     const discussRes = await request(app!.getHttpServer())
       .post(`/api/v1/intelligence/anomalies/${IDS.anomTeam1Id}/discuss`)
       .set('Authorization', `Bearer ${orgToken}`)
       .expect(200);
     expect(discussRes.body.data.conversationId).toBeDefined();
+    const createdConv = convStore.find((c) => c.id === discussRes.body.data.conversationId)!;
+    expect(String(createdConv.summaryText)).toContain('Observed:');
+    expect(String(createdConv.summaryText)).toContain('Evidence:');
+    expect((createdConv.activeFilters as Record<string, unknown>).employeeId).toBe(IDS.emp1);
+
+    // Team Leader cannot discuss anomaly outside their assigned team
+    const tlToken = signToken(users[2]!);
+    await request(app!.getHttpServer())
+      .post(`/api/v1/intelligence/anomalies/${IDS.anomTeam2Id}/discuss`)
+      .set('Authorization', `Bearer ${tlToken}`)
+      .expect(403);
 
     // Read-only AI tool execution honors Team Leader scoping
     const tlActor = {

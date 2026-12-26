@@ -60,12 +60,18 @@ Source: [apps/web/src/components/ui/skeleton-presets.tsx](../../apps/web/src/com
 | `ReportPreviewSkeleton` | Briefing and AI Report detail/section preview pane |
 | `AnalyticsSectionSkeleton` | Operational Analytics KPI cards (`kpiCount`) + chart grid (`charts`) + table breakdown per active tab |
 | `PlatformAnalyticsSkeleton` | Super Admin governance `/analytics` loading boundary (`header + simplified date filter + 6 KPI cards + role bar chart + org breakdown table`) |
-| `IntelligenceWorkspaceSkeleton` | Mode-matched workspace skeletons (`chat` via `AskTraceMindWorkspaceSkeleton`, `briefings` via `OperationalBriefingsWorkspaceSkeleton`, `anomalies`, `recommendations`, `reports`) |
+| `IntelligenceWorkspaceSkeleton` | Mode-matched workspace skeletons (`chat` via `AskTraceMindWorkspaceSkeleton`, `briefings` via `OperationalBriefingsWorkspaceSkeleton`, `anomalies` via `AnomaliesWorkspaceSkeleton`, `recommendations` via `SmartRecommendationsWorkspaceSkeleton`, `reports`) |
 | `AskTraceMindWorkspaceSkeleton` | Dedicated `Ask TraceMind` split-pane placeholder (`320px` sidebar + workspace header/context filter strip + categorized suggested-question cards / thread + composer bar) |
 | `OperationalBriefingsWorkspaceSkeleton` | Dedicated `Operational Briefings` split-pane workspace placeholder (header card, 3 KPI summary cards, `BriefingHistorySkeleton`, and `BriefingDetailSkeleton`) |
 | `BriefingHistorySkeleton` | Filter bar + compact 2-row history item placeholders (`aspect-neutral`, badge + title + reporting window) matching `BriefingsWorkspace` left history pane |
 | `BriefingDetailSkeleton` | Header badges + reporting window + Executive Summary card + 6-card `Authoritative Operational Metrics` grid + operational highlight & trend card placeholders |
 | `BriefingScheduleSkeleton` | Recurring schedule card list placeholder inside `BriefingSchedulesModal` matching frequency, scope, next run, and action triggers |
+| `AnomaliesWorkspaceSkeleton` | Dedicated `Anomaly Detection` workspace placeholder (header card, 4 KPI cards, 2 chart placeholders, filter bar, `AnomalyListSkeleton`, and `AnomalyDetailSkeleton`) |
+| `AnomalyListSkeleton` | Compact anomaly list card placeholders matching severity/status badge, title, 2-line description, entity, and timestamp layout in `AnomaliesWorkspace` |
+| `AnomalyDetailSkeleton` | Detail header, badges, entity metadata, `Observed vs Expected` table, metrics grid, supporting evidence, and review workflow card placeholders in `AnomalyDetailView` |
+| `SmartRecommendationsWorkspaceSkeleton` | Dedicated `Smart Recommendations` workspace placeholder (header card, 4 KPI cards, 2 chart placeholders, filter bar, `RecommendationListSkeleton`, and `RecommendationDetailSkeleton`) |
+| `RecommendationListSkeleton` | Compact recommendation list card placeholders matching priority/status badge, source indicator, title, summary, entity, and evaluation date in `RecommendationsWorkspace` |
+| `RecommendationDetailSkeleton` | Detail header, badges, deterministic summary card, `Observed vs Expected` table, supporting evidence, limitations, and review placeholders in `RecommendationDetailView` |
 | `SettingsSkeleton` | Profile/security cards + optional Super Admin/Admin audit trail table |
 
 ---
@@ -107,4 +113,4 @@ Configured globally in [apps/web/src/providers/app-providers.tsx](../../apps/web
 
 ## 6. Mandatory Screen Redesign Synchronization Rule
 
-Whenever any remaining Phase 2C.3 screen layout (**Steps 4–19** of `phase-2c3-implementation-roadmap.md`) is modified, the engineer **must** simultaneously update and visually verify its matching skeleton preset and route `loading.tsx` boundary so loaded geometry and loading skeletons never drift.
+Whenever any Phase 2C.3 or subsequent screen layout (**Steps 4–19** of `phase-2c3-implementation-roadmap.md`) is modified, the engineer **must** simultaneously update and visually verify its matching skeleton preset in [skeleton.tsx](../../apps/web/src/components/ui/skeleton.tsx) / [skeleton-presets.tsx](../../apps/web/src/components/ui/skeleton-presets.tsx) (`#e9edf1` -> `#f5f7f9`, `1.7s` shimmer, `0.5rem` radius, `prefers-reduced-motion: reduce` support) and its route `loading.tsx` boundary so loaded geometry and loading skeletons never drift. Verified in Phase 2C.3.19 via `loading-states.spec.ts` and visual inspection (`states/dashboard-skeleton-1440.png`).

@@ -404,7 +404,7 @@ export function BriefingsWorkspace({
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-lg font-semibold text-foreground">Operational Briefings</h2>
+            <h1 className="text-lg font-semibold text-foreground">Operational Briefings</h1>
             <Badge variant="outline">
               {isOrgAdmin ? 'Organization Scope' : 'Team Leader Scope'}
             </Badge>

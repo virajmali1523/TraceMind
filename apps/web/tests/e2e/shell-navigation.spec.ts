@@ -114,14 +114,17 @@ test.describe('Phase 2C.3.2 Application Shell & Navigation Regressions', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await login(page, ACCOUNTS.teamLeader);
 
-    // Team Leader does not see Platform or Settings links in profile menu or sidebar
+    // Team Leader does not see Platform routes, while personal Account & Settings is enabled (Phase 2C.3.17)
     await page.getByRole('button', { name: 'User profile menu' }).click();
-    await expect(page.locator('#user-profile-menu').getByRole('menuitem', { name: /settings/i })).toHaveCount(0);
+    await expect(page.locator('#user-profile-menu').getByRole('menuitem', { name: /account & settings/i })).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Direct access to /settings or /platform/organizations redirects to /dashboard
-    await page.goto('/settings');
+    // Direct access to /platform/organizations redirects to /dashboard, while /settings permits personal tabs only
+    await page.goto('/platform/organizations');
     await expect(page).toHaveURL(/\/dashboard/);
+    await page.goto('/settings');
+    await expect(page).toHaveURL(/\/settings/);
+    await expect(page.getByRole('button', { name: /Organization Settings/i })).toHaveCount(0);
 
     // Mobile drawer open, Escape closes and returns focus to hamburger trigger
     const menuTrigger = page.getByRole('button', { name: 'Open navigation menu' });

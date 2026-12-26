@@ -96,7 +96,7 @@ function SidebarContent({
             aria-controls="sidebar-navigation"
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:inline-flex"
+            className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:inline-flex"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -124,7 +124,7 @@ function SidebarContent({
             aria-controls="sidebar-navigation"
             aria-label="Expand sidebar"
             title="Expand sidebar"
-            className="inline-flex h-8 w-10 items-center justify-center rounded-md border border-border text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-9 w-10 items-center justify-center rounded-md border border-border text-muted transition-colors hover:bg-surface-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -326,7 +326,7 @@ export function Sidebar({
       {mobileOpen ? (
         <div
           id="mobile-navigation-drawer"
-          className="fixed inset-0 z-50 flex bg-foreground/45 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 z-[60] flex bg-foreground/45 backdrop-blur-[2px] lg:hidden"
           onClick={onCloseMobile}
           role="dialog"
           aria-modal="true"

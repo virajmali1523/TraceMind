@@ -61,6 +61,34 @@ export const authService = {
     return apiRequest<AuthenticatedUser>('/auth/me');
   },
 
+  async updateProfile(input: {
+    firstName?: string;
+    lastName?: string;
+    phone?: string | null;
+  }): Promise<AuthenticatedUser> {
+    return apiRequest<AuthenticatedUser>('/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async changePassword(input: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ changed: true; revokedOtherSessions: number }> {
+    return apiRequest<{ changed: true; revokedOtherSessions: number }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  async logoutOtherSessions(): Promise<{ revokedCount: number }> {
+    return apiRequest<{ revokedCount: number }>('/auth/logout-other-sessions', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
   async logout(): Promise<void> {
     try {
       await apiRequest<{ loggedOut: true }>('/auth/logout', {

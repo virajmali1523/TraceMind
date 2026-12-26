@@ -7,8 +7,10 @@ import { SystemRole } from '@tracemind/shared-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Select, type SelectOption } from '@/components/ui/select';
 import { SettingsSkeleton } from '@/components/ui/skeleton-presets';
 import { ErrorState } from '@/components/ui/states';
+import { formatCount } from '@/lib/format';
 import { useAuth } from '@/providers/auth-provider';
 import { intelligenceService } from '@/services/intelligence.service';
 import { operationsService } from '@/services/operations.service';
@@ -57,6 +59,15 @@ export function AIAdminPanel() {
 
   const data = adminQuery.data;
   const orgs = orgsQuery.data?.items ?? [];
+  const orgOptions: SelectOption[] = [
+    { value: '', label: 'All Organizations (Platform)' },
+    ...orgs.map((o) => ({ value: o.id, label: o.name })),
+  ];
+  const windowOptions: SelectOption[] = [
+    { value: '7', label: 'Last 7 Days' },
+    { value: '30', label: 'Last 30 Days' },
+    { value: '90', label: 'Last 90 Days' },
+  ];
   const stateVariant: 'success' | 'secondary' | 'warning' =
     data.serviceAvailability.serviceState === 'ready'
       ? 'success'
@@ -78,10 +89,10 @@ export function AIAdminPanel() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <Cpu className="h-5 w-5 text-primary" />
+      <CardHeader className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Cpu className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
             <CardTitle>AI Intelligence Administration & Usage Quotas</CardTitle>
             <Badge variant={stateVariant}>
               {data.serviceAvailability.serviceState.replace(/_/g, ' ').toUpperCase()}
@@ -93,43 +104,43 @@ export function AIAdminPanel() {
               : 'Organization AI usage telemetry, fallback rate, and daily/monthly token quotas.'}
           </CardDescription>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {isSuperAdmin && orgs.length > 0 && (
-            <select
-              aria-label="Filter AI administration by organization"
-              value={selectedOrgId}
-              onChange={(e) => setSelectedOrgId(e.target.value)}
-              className="h-9 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground"
-            >
-              <option value="">All Organizations (Platform)</option>
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
+            <div className="w-full min-w-0 sm:w-[220px]">
+              <Select
+                id="ai-admin-org-filter"
+                aria-label="Filter AI administration by organization"
+                value={selectedOrgId}
+                onChange={setSelectedOrgId}
+                options={orgOptions}
+              />
+            </div>
           )}
-          <select
-            aria-label="AI usage reporting window"
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            className="h-9 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground"
+          <div className="w-full min-w-0 sm:w-[152px]">
+            <Select
+              id="ai-admin-window-filter"
+              aria-label="AI usage reporting window"
+              value={String(days)}
+              onChange={(val) => setDays(Number(val))}
+              options={windowOptions}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="min-h-9"
+            onClick={() => void adminQuery.refetch()}
           >
-            <option value={7}>Last 7 Days</option>
-            <option value={30}>Last 30 Days</option>
-            <option value={90}>Last 90 Days</option>
-          </select>
-          <Button size="sm" variant="outline" onClick={() => void adminQuery.refetch()}>
-            <RefreshCw className="mr-1 h-3.5 w-3.5" />
+            <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
             Refresh
           </Button>
         </div>
       </CardHeader>
       <CardContent className="space-y-5">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <div className="rounded-xl border border-border bg-surface-subtle p-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+          <div className="min-w-0 rounded-xl border border-border bg-surface-subtle p-3">
             <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
-              <Server className="h-3.5 w-3.5" /> Provider & Model
+              <Server className="h-3.5 w-3.5" aria-hidden="true" /> Provider & Model
             </div>
             <p className="mt-1 text-sm font-semibold text-foreground">
               {data.serviceAvailability.provider}
@@ -140,19 +151,21 @@ export function AIAdminPanel() {
           </div>
           <div className="rounded-xl border border-border bg-surface-subtle p-3">
             <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
-              <Activity className="h-3.5 w-3.5" /> AI Requests ({days}d)
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" /> AI Requests ({days}d)
             </div>
-            <p className="mt-1 text-xl font-bold text-foreground">{data.totals.totalRequests}</p>
-            <p className="text-xs text-muted">
-              {data.totals.failedRequests} failed • {data.totals.fallbackRequests} fallback
+            <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
+              {formatCount(data.totals.totalRequests)}
+            </p>
+            <p className="text-xs tabular-nums text-muted">
+              {formatCount(data.totals.failedRequests)} failed • {formatCount(data.totals.fallbackRequests)} fallback
             </p>
           </div>
           <div className="rounded-xl border border-border bg-surface-subtle p-3">
             <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
-              <Gauge className="h-3.5 w-3.5" /> Provider Tokens
+              <Gauge className="h-3.5 w-3.5" aria-hidden="true" /> Provider Tokens
             </div>
-            <p className="mt-1 text-xl font-bold text-foreground">
-              {data.totals.totalTokens !== null ? data.totals.totalTokens.toLocaleString() : 'N/A'}
+            <p className="mt-1 text-xl font-bold tabular-nums text-foreground">
+              {data.totals.totalTokens !== null ? formatCount(data.totals.totalTokens) : 'N/A'}
             </p>
             <p className="text-xs text-muted">
               {data.totals.avgLatencyMs !== null ? `Avg ${data.totals.avgLatencyMs}ms` : 'No latency samples'}

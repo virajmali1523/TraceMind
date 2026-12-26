@@ -42,6 +42,9 @@ const REPORT_STATUSES: IntelligenceReportStatus[] = [
 const CADENCE_TYPES = ['DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'] as const;
 const SCHEDULE_CADENCES = ['DAILY', 'WEEKLY', 'MONTHLY'] as const;
 const SCOPE_TYPES = ['PLATFORM', 'ORGANIZATION', 'TEAM'] as const;
+const GENERATION_MODES = ['ON_DEMAND', 'SCHEDULED'] as const;
+const REPORT_SORT_FIELDS = ['generatedAt', 'createdAt', 'title', 'reportType'] as const;
+const SORT_ORDERS = ['asc', 'desc'] as const;
 const CUSTOM_SECTIONS = [
   'overview',
   'attendance',
@@ -79,6 +82,16 @@ export class ListReportsQueryDto {
   @IsEnum(REPORT_STATUSES)
   generationStatus?: IntelligenceReportStatus;
 
+  @ApiPropertyOptional({ enum: SCOPE_TYPES })
+  @IsOptional()
+  @IsEnum(SCOPE_TYPES)
+  scopeType?: 'PLATFORM' | 'ORGANIZATION' | 'TEAM';
+
+  @ApiPropertyOptional({ enum: GENERATION_MODES })
+  @IsOptional()
+  @IsEnum(GENERATION_MODES)
+  generationMode?: 'ON_DEMAND' | 'SCHEDULED';
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsUUID()
@@ -91,9 +104,95 @@ export class ListReportsQueryDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  endDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
   @MaxLength(100)
   search?: string;
+
+  @ApiPropertyOptional({ enum: REPORT_SORT_FIELDS, default: 'generatedAt' })
+  @IsOptional()
+  @IsEnum(REPORT_SORT_FIELDS)
+  sortBy?: (typeof REPORT_SORT_FIELDS)[number];
+
+  @ApiPropertyOptional({ enum: SORT_ORDERS, default: 'desc' })
+  @IsOptional()
+  @IsEnum(SORT_ORDERS)
+  sortOrder?: (typeof SORT_ORDERS)[number];
+}
+
+export class ReportOverviewQueryDto {
+  @ApiPropertyOptional({ enum: REPORT_TYPES })
+  @IsOptional()
+  @IsEnum(REPORT_TYPES)
+  reportType?: IntelligenceReportType;
+
+  @ApiPropertyOptional({ enum: REPORT_STATUSES })
+  @IsOptional()
+  @IsEnum(REPORT_STATUSES)
+  generationStatus?: IntelligenceReportStatus;
+
+  @ApiPropertyOptional({ enum: SCOPE_TYPES })
+  @IsOptional()
+  @IsEnum(SCOPE_TYPES)
+  scopeType?: 'PLATFORM' | 'ORGANIZATION' | 'TEAM';
+
+  @ApiPropertyOptional({ enum: GENERATION_MODES })
+  @IsOptional()
+  @IsEnum(GENERATION_MODES)
+  generationMode?: 'ON_DEMAND' | 'SCHEDULED';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  organizationId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'YYYY-MM-DD' })
+  @IsOptional()
+  @IsString()
+  endDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({ default: 30, minimum: 1, maximum: 90 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  days?: number;
 }
 
 export class GenerateReportDto {

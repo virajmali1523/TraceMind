@@ -750,11 +750,14 @@ function VisitsWorkspace() {
           label="Geofence Compliance"
           value={kpiMetrics?.geofenceComplianceRate ?? null}
           suffix="%"
+          isUnavailable={Boolean(kpiMetrics && kpiMetrics.geofenceEvaluatedCount === 0)}
           icon={MapPin}
           periodLabel={kpiPeriodLabel}
           hint={
             kpiMetrics
-              ? `${kpiMetrics.withinGeofenceCount} check-ins verified inside geofence`
+              ? kpiMetrics.geofenceEvaluatedCount === 0
+                ? `${kpiMetrics.geofenceNotEvaluatedCount} check-ins missing coordinates · not evaluated`
+                : `${kpiMetrics.withinGeofenceCount} of ${kpiMetrics.geofenceEvaluatedCount} evaluated within geofence`
               : undefined
           }
           definition="Share of evaluated site check-ins recorded within the customer's configured geofence radius."

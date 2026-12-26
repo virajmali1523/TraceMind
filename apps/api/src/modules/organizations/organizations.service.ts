@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -51,6 +52,20 @@ export class OrganizationsService {
   ) {
     const organizationId = this.scopeService.requireOrganizationId(user);
     const existing = await this.getCurrent(user);
+
+    if (dto.timezone !== undefined) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: dto.timezone });
+      } catch {
+        throw new BadRequestException(`Invalid IANA timezone "${dto.timezone}".`);
+      }
+    }
+
+    const nextStart = dto.workdayStartHour ?? existing.workdayStartHour;
+    const nextEnd = dto.workdayEndHour ?? existing.workdayEndHour;
+    if (nextStart >= nextEnd) {
+      throw new BadRequestException('Workday start hour must be earlier than workday end hour.');
+    }
 
     const updated = await this.prisma.organization.update({
       where: { id: organizationId },

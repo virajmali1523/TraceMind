@@ -106,7 +106,7 @@ export function TableSkeleton({
       className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-[var(--tm-shadow-sm)]"
     >
       <span className="sr-only">{label}</span>
-      <div className="overflow-x-auto">
+      <div tabIndex={0} role="region" aria-label="Scrollable loading table" className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
         <table className="w-full border-collapse text-left text-sm">
           <thead className="border-b border-border bg-surface-subtle/70 text-xs font-semibold uppercase tracking-wider text-muted">
             <tr>

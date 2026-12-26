@@ -13,6 +13,7 @@ import {
 } from 'class-validator';
 import type {
   RecommendationCategory,
+  RecommendationGenerationSource,
   RecommendationPriority,
   RecommendationStatus,
 } from '@tracemind/shared-types';
@@ -33,6 +34,10 @@ const STATUS_VALUES: RecommendationStatus[] = [
   'DISMISSED',
   'EXPIRED',
 ];
+const SOURCE_VALUES: RecommendationGenerationSource[] = [
+  'ANOMALY_LINKED',
+  'DIRECT_OPERATIONAL',
+];
 
 export class RecommendationOverviewQueryDto {
   @ApiPropertyOptional()
@@ -44,6 +49,61 @@ export class RecommendationOverviewQueryDto {
   @IsOptional()
   @IsUUID()
   teamId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  ruleCode?: string;
+
+  @ApiPropertyOptional({ enum: CATEGORY_VALUES })
+  @IsOptional()
+  @IsEnum(CATEGORY_VALUES)
+  category?: RecommendationCategory;
+
+  @ApiPropertyOptional({ enum: PRIORITY_VALUES })
+  @IsOptional()
+  @IsEnum(PRIORITY_VALUES)
+  priority?: RecommendationPriority;
+
+  @ApiPropertyOptional({ enum: STATUS_VALUES })
+  @IsOptional()
+  @IsEnum(STATUS_VALUES)
+  status?: RecommendationStatus;
+
+  @ApiPropertyOptional({ enum: SOURCE_VALUES })
+  @IsOptional()
+  @IsEnum(SOURCE_VALUES)
+  source?: RecommendationGenerationSource;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  endDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  search?: string;
+
+  @ApiPropertyOptional({ default: 30 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(7)
+  @Max(90)
+  days?: number;
 }
 
 export class ListRecommendationsQueryDto {
@@ -72,6 +132,17 @@ export class ListRecommendationsQueryDto {
   @IsUUID()
   teamId?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  ruleCode?: string;
+
   @ApiPropertyOptional({ enum: CATEGORY_VALUES })
   @IsOptional()
   @IsEnum(CATEGORY_VALUES)
@@ -86,6 +157,11 @@ export class ListRecommendationsQueryDto {
   @IsOptional()
   @IsEnum(STATUS_VALUES)
   status?: RecommendationStatus;
+
+  @ApiPropertyOptional({ enum: SOURCE_VALUES })
+  @IsOptional()
+  @IsEnum(SOURCE_VALUES)
+  source?: RecommendationGenerationSource;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -118,6 +194,11 @@ export class UpdateRecommendationStatusDto {
   @ApiProperty({ enum: STATUS_VALUES })
   @IsEnum(STATUS_VALUES)
   status!: RecommendationStatus;
+
+  @ApiPropertyOptional({ enum: STATUS_VALUES })
+  @IsOptional()
+  @IsEnum(STATUS_VALUES)
+  expectedStatus?: RecommendationStatus;
 
   @ApiPropertyOptional({ maxLength: 1000 })
   @IsOptional()

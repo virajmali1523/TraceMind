@@ -4,75 +4,68 @@ import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
-  AlertTriangle,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
-  ExternalLink,
+  FileText,
   History,
-  MessageSquare,
+  ListFilter,
   Play,
-  RotateCcw,
   Search,
   Settings,
   ShieldAlert,
-  Sparkles,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
-import Link from 'next/link';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import {
-  CHART_AXIS_TICK_COMPACT,
-  CHART_COLORS,
-  CHART_GRID_PROPS,
-  TOOLTIP_STYLE,
-} from '@/features/analytics/charts-theme';
 import {
   AnomalyCategory,
-  AnomalyRuleConfigurationView,
   AnomalySeverity,
   AnomalyStatus,
-  OperationalAnomalyRecord,
   SystemRole,
 } from '@tracemind/shared-types';
+import { ApiClientError } from '@/lib/api-client';
+import { formatCount } from '@/lib/format';
 import { analyticsService } from '@/services/analytics.service';
 import { intelligenceService } from '@/services/intelligence.service';
 import { useAuth } from '@/providers/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import {
-  DetailDrawerSkeleton,
-  IntelligenceWorkspaceSkeleton,
-  ListSkeleton,
+  AnomaliesWorkspaceSkeleton,
+  AnomalyDetailSkeleton,
+  AnomalyListSkeleton,
 } from '@/components/ui/skeleton-presets';
-import { EmptyState, ErrorState } from '@/components/ui/states';
+import { EmptyState, ErrorState, InlineErrorBanner } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
+import { VisitEntityPicker } from '@/features/visits/visit-entity-picker';
+import {
+  ANOMALY_CATEGORY_OPTIONS,
+  ANOMALY_RULE_OPTIONS,
+  ANOMALY_SEVERITY_OPTIONS,
+  ANOMALY_SORT_OPTIONS,
+  ANOMALY_STATUS_META,
+  ANOMALY_STATUS_OPTIONS,
+  AnomalyDatePreset,
+  AnomalySortBy,
+  buildAnomalyEntityLabel,
+  buildAnomalyKpiSummary,
+  canRoleAccessAnomalyControls,
+  computeAnomalyDatePresetRange,
+  validateAnomalyDateRange,
+} from './anomalies-helpers';
+import { AnomalyChartsSection } from './anomaly-charts';
+import { AnomalyDetailView, SeverityBadge } from './anomaly-detail-view';
+import {
+  AnomalyRulesModal,
+  AnomalyRunsModal,
+  AnomalyStatusConfirmModal,
+} from './anomaly-dialogs';
 
-const SEVERITY_BADGE: Record<AnomalySeverity, 'outline' | 'warning' | 'danger'> = {
-  LOW: 'outline',
-  MEDIUM: 'warning',
-  HIGH: 'danger',
-};
-
-const STATUS_BADGE: Record<
-  AnomalyStatus,
-  'danger' | 'warning' | 'secondary' | 'success' | 'outline'
-> = {
-  OPEN: 'danger',
-  ACKNOWLEDGED: 'warning',
-  UNDER_REVIEW: 'secondary',
-  RESOLVED: 'success',
-  DISMISSED: 'outline',
-};
+const LIST_PAGE_SIZE = 15;
 
 export function AnomaliesWorkspace({
   initialAnomalyId,
@@ -87,47 +80,139 @@ export function AnomaliesWorkspace({
 
   const role = user?.role ?? SystemRole.ORGANIZATION_ADMIN;
   const isSuperAdmin = role === SystemRole.SUPER_ADMIN;
-  const isAdmin = role === SystemRole.SUPER_ADMIN || role === SystemRole.ORGANIZATION_ADMIN;
+  const orgTimezone = user?.organization?.timezone ?? 'UTC';
+  const scopeKey = `${user?.id ?? 'anon'}:${role}:${user?.organizationId ?? 'none'}`;
+  const perms = canRoleAccessAnomalyControls(role);
 
-  const [selectedOrgId, setSelectedOrgId] = React.useState('');
-  const [search, setSearch] = React.useState('');
+  const [searchInput, setSearchInput] = React.useState('');
+  const [debouncedSearch, setDebouncedSearch] = React.useState('');
   const [categoryFilter, setCategoryFilter] = React.useState<AnomalyCategory | 'ALL'>('ALL');
   const [severityFilter, setSeverityFilter] = React.useState<AnomalySeverity | 'ALL'>('ALL');
   const [statusFilter, setStatusFilter] = React.useState<AnomalyStatus | 'ALL'>('ALL');
-  const [sortBy, setSortBy] = React.useState<'lastDetectedAt' | 'severity' | 'occurrenceCount'>(
-    'lastDetectedAt',
-  );
+  const [ruleFilter, setRuleFilter] = React.useState<string>('ALL');
+  const [teamFilter, setTeamFilter] = React.useState<string>('');
+  const [employeeFilter, setEmployeeFilter] = React.useState<string>('');
+  const [datePreset, setDatePreset] = React.useState<AnomalyDatePreset>('all');
+  const [startDate, setStartDate] = React.useState<string>('');
+  const [endDate, setEndDate] = React.useState<string>('');
+  const [sortBy, setSortBy] = React.useState<AnomalySortBy>('lastDetectedAt');
+  const [moreFiltersOpen, setMoreFiltersOpen] = React.useState(false);
   const [page, setPage] = React.useState(1);
 
-  const [manualAnomalyId, setSelectedAnomalyId] = React.useState<string | null>(
+  const [manualAnomalyId, setManualAnomalyId] = React.useState<string | null>(
     initialAnomalyId ?? null,
   );
+  const [mobilePane, setMobilePane] = React.useState<'list' | 'detail'>(
+    initialAnomalyId ? 'detail' : 'list',
+  );
+
   const [rulesModalOpen, setRulesModalOpen] = React.useState(false);
   const [runsModalOpen, setRunsModalOpen] = React.useState(false);
   const [reviewNotes, setReviewNotes] = React.useState('');
+  const [pendingConfirmStatus, setPendingConfirmStatus] = React.useState<
+    'RESOLVED' | 'DISMISSED' | 'OPEN' | null
+  >(null);
 
-  const filterOrgQuery = useQuery({
-    queryKey: ['analytics', 'filters', 'anomalies', selectedOrgId],
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const dateValidation = React.useMemo(
+    () => validateAnomalyDateRange(startDate, endDate),
+    [startDate, endDate],
+  );
+  const dateFilterInvalid = !dateValidation.valid;
+
+  const activeFilterCount =
+    (debouncedSearch ? 1 : 0) +
+    (categoryFilter !== 'ALL' ? 1 : 0) +
+    (severityFilter !== 'ALL' ? 1 : 0) +
+    (statusFilter !== 'ALL' ? 1 : 0) +
+    (ruleFilter !== 'ALL' ? 1 : 0) +
+    (teamFilter ? 1 : 0) +
+    (employeeFilter ? 1 : 0) +
+    (startDate ? 1 : 0) +
+    (endDate ? 1 : 0);
+
+  const resetAllFilters = () => {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setCategoryFilter('ALL');
+    setSeverityFilter('ALL');
+    setStatusFilter('ALL');
+    setRuleFilter('ALL');
+    setTeamFilter('');
+    setEmployeeFilter('');
+    setDatePreset('all');
+    setStartDate('');
+    setEndDate('');
+    setSortBy('lastDetectedAt');
+    setPage(1);
+  };
+
+  const handleDatePresetChange = (nextPreset: AnomalyDatePreset) => {
+    setDatePreset(nextPreset);
+    if (nextPreset === 'custom') {
+      return;
+    }
+    const range = computeAnomalyDatePresetRange(nextPreset, orgTimezone);
+    setStartDate(range.startDate);
+    setEndDate(range.endDate);
+    setPage(1);
+  };
+
+  const filtersQuery = useQuery({
+    queryKey: ['analytics', 'filters', 'anomalies', scopeKey],
     queryFn: () =>
       analyticsService.getFilterOptions({
         preset: 'last_30_days',
         startDate: '',
         endDate: '',
-        organizationId: isSuperAdmin ? selectedOrgId : '',
+        organizationId: '',
         teamId: '',
         employeeId: '',
         customerId: '',
       }),
-    enabled: isSuperAdmin,
+    enabled: Boolean(user) && !isSuperAdmin,
   });
 
+  const sharedFilterParams = React.useMemo(
+    () => ({
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
+      ...(categoryFilter !== 'ALL' ? { category: categoryFilter } : {}),
+      ...(severityFilter !== 'ALL' ? { severity: severityFilter } : {}),
+      ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
+      ...(ruleFilter !== 'ALL' ? { ruleCode: ruleFilter } : {}),
+      ...(teamFilter ? { teamId: teamFilter } : {}),
+      ...(employeeFilter ? { employeeId: employeeFilter } : {}),
+      ...(startDate && !dateFilterInvalid ? { startDate } : {}),
+      ...(endDate && !dateFilterInvalid ? { endDate } : {}),
+    }),
+    [
+      debouncedSearch,
+      categoryFilter,
+      severityFilter,
+      statusFilter,
+      ruleFilter,
+      teamFilter,
+      employeeFilter,
+      startDate,
+      endDate,
+      dateFilterInvalid,
+    ],
+  );
+
   const overviewQuery = useQuery({
-    queryKey: ['intelligence', 'anomalies', 'overview', selectedOrgId],
+    queryKey: ['intelligence', 'anomalies', 'overview', scopeKey, sharedFilterParams],
     queryFn: () =>
       intelligenceService.getAnomaliesOverview({
-        ...(isSuperAdmin && selectedOrgId ? { organizationId: selectedOrgId } : {}),
+        ...sharedFilterParams,
         days: 30,
       }),
+    enabled: Boolean(user) && !isSuperAdmin && !dateFilterInvalid,
   });
 
   const listQuery = useQuery({
@@ -135,58 +220,60 @@ export function AnomaliesWorkspace({
       'intelligence',
       'anomalies',
       'list',
-      selectedOrgId,
-      search,
-      categoryFilter,
-      severityFilter,
-      statusFilter,
+      scopeKey,
+      sharedFilterParams,
       sortBy,
       page,
     ],
     queryFn: () =>
       intelligenceService.listAnomalies({
         page,
-        limit: 15,
-        ...(search.trim() ? { search: search.trim() } : {}),
-        ...(categoryFilter !== 'ALL' ? { category: categoryFilter } : {}),
-        ...(severityFilter !== 'ALL' ? { severity: severityFilter } : {}),
-        ...(statusFilter !== 'ALL' ? { status: statusFilter } : {}),
-        ...(isSuperAdmin && selectedOrgId ? { organizationId: selectedOrgId } : {}),
+        limit: LIST_PAGE_SIZE,
+        ...sharedFilterParams,
         sortBy,
         sortOrder: 'desc',
       }),
+    enabled: Boolean(user) && !isSuperAdmin && !dateFilterInvalid,
   });
 
-  const anomalyList = React.useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
+  const anomalyList = React.useMemo(
+    () => listQuery.data?.items ?? [],
+    [listQuery.data?.items],
+  );
+
   const selectedId = React.useMemo(() => {
-    if (manualAnomalyId) return manualAnomalyId;
+    const hint = manualAnomalyId ?? initialAnomalyId ?? null;
+    if (hint && anomalyList.some((item) => item.id === hint)) {
+      return hint;
+    }
+    if (hint && initialAnomalyId === hint) {
+      return hint;
+    }
     return anomalyList[0]?.id ?? null;
-  }, [manualAnomalyId, anomalyList]);
+  }, [manualAnomalyId, initialAnomalyId, anomalyList]);
 
   const detailQuery = useQuery({
-    queryKey: ['intelligence', 'anomaly', selectedId],
+    queryKey: ['intelligence', 'anomaly', scopeKey, selectedId],
     queryFn: () => intelligenceService.getAnomaly(selectedId!),
-    enabled: Boolean(selectedId),
+    enabled: Boolean(user) && !isSuperAdmin && Boolean(selectedId),
   });
 
   const historyQuery = useQuery({
-    queryKey: ['intelligence', 'anomaly', 'history', selectedId],
+    queryKey: ['intelligence', 'anomaly', 'history', scopeKey, selectedId],
     queryFn: () => intelligenceService.getAnomalyHistory(selectedId!),
-    enabled: Boolean(selectedId),
+    enabled: Boolean(user) && !isSuperAdmin && Boolean(selectedId),
   });
 
   const rulesQuery = useQuery({
-    queryKey: ['intelligence', 'anomaly-rules', selectedOrgId],
-    queryFn: () =>
-      intelligenceService.listAnomalyRules(isSuperAdmin && selectedOrgId ? selectedOrgId : undefined),
-    enabled: rulesModalOpen,
+    queryKey: ['intelligence', 'anomaly-rules', scopeKey],
+    queryFn: () => intelligenceService.listAnomalyRules(),
+    enabled: Boolean(user) && !isSuperAdmin && rulesModalOpen,
   });
 
   const runsQuery = useQuery({
-    queryKey: ['intelligence', 'anomaly-runs', selectedOrgId],
-    queryFn: () =>
-      intelligenceService.listAnomalyRuns(isSuperAdmin && selectedOrgId ? selectedOrgId : undefined),
-    enabled: runsModalOpen,
+    queryKey: ['intelligence', 'anomaly-runs', scopeKey],
+    queryFn: () => intelligenceService.listAnomalyRuns(),
+    enabled: Boolean(user) && !isSuperAdmin && runsModalOpen,
     refetchInterval: (q) => {
       if (!runsModalOpen) return false;
       const runs = q.state.data ?? [];
@@ -195,44 +282,63 @@ export function AnomaliesWorkspace({
   });
 
   const triggerRunMutation = useMutation({
-    mutationFn: () =>
-      intelligenceService.triggerAnomalyDetection(
-        isSuperAdmin && selectedOrgId ? selectedOrgId : undefined,
-      ),
+    mutationFn: () => intelligenceService.triggerAnomalyDetection(),
     onSuccess: (res) => {
       setRunsModalOpen(true);
       void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomalies'] });
-      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly-runs'] });
+      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly-runs', scopeKey] });
       notify({
         tone: 'success',
         title: `Queued ${res.queuedCount} anomaly evaluation job(s)`,
-        description: 'Inspect run results cleanly in Detection Runs history.',
+        description: 'Inspect run outcomes in Detection Evaluation Runs.',
       });
     },
     onError: (err) => {
       notify({
         tone: 'error',
         title: 'Unable to run detection',
-        description: err instanceof Error ? err.message : 'Request rejected',
+        description: err instanceof ApiClientError || err instanceof Error ? err.message : 'Request rejected',
       });
     },
   });
 
   const statusMutation = useMutation({
-    mutationFn: ({ id, status, notes }: { id: string; status: AnomalyStatus; notes?: string }) =>
-      intelligenceService.updateAnomalyStatus(id, { status, reviewNotes: notes }),
+    mutationFn: ({
+      id,
+      status,
+      expectedStatus,
+      notes,
+    }: {
+      id: string;
+      status: AnomalyStatus;
+      expectedStatus?: AnomalyStatus;
+      notes?: string;
+    }) =>
+      intelligenceService.updateAnomalyStatus(id, {
+        status,
+        expectedStatus,
+        reviewNotes: notes,
+      }),
     onSuccess: (updated) => {
+      setPendingConfirmStatus(null);
       setReviewNotes('');
       void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomalies'] });
-      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly', updated.id] });
-      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly', 'history', updated.id] });
-      notify({ tone: 'success', title: `Anomaly updated to ${updated.status}` });
+      void queryClient.invalidateQueries({
+        queryKey: ['intelligence', 'anomaly', scopeKey, updated.id],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['intelligence', 'anomaly', 'history', scopeKey, updated.id],
+      });
+      notify({
+        tone: 'success',
+        title: `Anomaly moved to ${ANOMALY_STATUS_META[updated.status]?.label ?? updated.status}`,
+      });
     },
     onError: (err) => {
       notify({
         tone: 'error',
         title: 'Status update failed',
-        description: err instanceof Error ? err.message : 'Validation failed',
+        description: err instanceof ApiClientError || err instanceof Error ? err.message : 'Validation failed',
       });
     },
   });
@@ -241,7 +347,9 @@ export function AnomaliesWorkspace({
     mutationFn: ({ id, force }: { id: string; force: boolean }) =>
       intelligenceService.explainAnomaly(id, force),
     onSuccess: (updated) => {
-      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly', updated.id] });
+      void queryClient.invalidateQueries({
+        queryKey: ['intelligence', 'anomaly', scopeKey, updated.id],
+      });
       notify({
         tone: 'success',
         title: updated.aiExplanation?.isSystemFallback
@@ -282,7 +390,6 @@ export function AnomaliesWorkspace({
       resetToDefaults?: boolean;
     }) =>
       intelligenceService.updateAnomalyRule(payload.ruleCode, {
-        ...(isSuperAdmin && selectedOrgId ? { organizationId: selectedOrgId } : {}),
         enabled: payload.enabled,
         observationWindowDays: payload.observationWindowDays,
         minimumSampleSize: payload.minimumSampleSize,
@@ -290,7 +397,7 @@ export function AnomaliesWorkspace({
         resetToDefaults: payload.resetToDefaults,
       }),
     onSuccess: (updated) => {
-      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly-rules'] });
+      void queryClient.invalidateQueries({ queryKey: ['intelligence', 'anomaly-rules', scopeKey] });
       notify({ tone: 'success', title: `Updated ${updated.ruleCode} (v${updated.version})` });
     },
     onError: (err) => {
@@ -302,10 +409,30 @@ export function AnomaliesWorkspace({
     },
   });
 
-  const ov = overviewQuery.data;
+  if (isSuperAdmin) {
+    return (
+      <EmptyState
+        title="Platform Governance Scope Active"
+        description="Super Admin accounts do not inspect tenant operational anomalies. Manage platform AI administration in Settings."
+      />
+    );
+  }
 
-  if (overviewQuery.isLoading && listQuery.isLoading && !ov && !listQuery.data) {
-    return <IntelligenceWorkspaceSkeleton mode="anomalies" />;
+  const ov = overviewQuery.data;
+  const kpis = buildAnomalyKpiSummary(ov);
+  const totalAnomalies = listQuery.data?.meta.total ?? 0;
+  const totalPages = listQuery.data?.meta.totalPages ?? 1;
+  const rangeStart = totalAnomalies === 0 ? 0 : (page - 1) * LIST_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(totalAnomalies, page * LIST_PAGE_SIZE);
+
+  const teams = filtersQuery.data?.teams ?? [];
+  const employees = filtersQuery.data?.employees ?? [];
+
+  if (
+    (overviewQuery.isLoading && !ov) ||
+    (listQuery.isLoading && !listQuery.data)
+  ) {
+    return <AnomaliesWorkspaceSkeleton />;
   }
 
   if (overviewQuery.isError || listQuery.isError) {
@@ -327,235 +454,446 @@ export function AnomaliesWorkspace({
   return (
     <div className="space-y-4">
       {/* Header Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs">
-        <div>
-          <h1 className="text-base font-semibold text-foreground">
-            Operational Anomaly Detection
-          </h1>
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold text-foreground">
+              Operational Anomaly Detection
+            </h1>
+            <Badge variant="outline">
+              {perms.canRunDetection ? 'Organization Scope' : 'Team Leader Scope'}
+            </Badge>
+            <Badge variant="neutral" className="font-mono text-[10px]">
+              {ov?.timezone ?? orgTimezone}
+            </Badge>
+          </div>
           <p className="text-xs text-muted">
-            Deterministic & baseline-driven observations for human management review.
+            Deterministic & baseline-driven operational observations for human management review.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {isSuperAdmin ? (
-            <select
-              value={selectedOrgId}
-              onChange={(e) => {
-                setSelectedOrgId(e.target.value);
-                setSelectedAnomalyId(null);
-                setPage(1);
-              }}
-              aria-label="Filter by organization"
-              className="h-9 rounded-lg border border-border bg-surface px-2.5 text-xs text-foreground"
-            >
-              <option value="">All Organizations</option>
-              {(filterOrgQuery.data?.organizations ?? []).map((org) => (
-                <option key={org.id} value={org.id}>
-                  {org.name}
-                </option>
-              ))}
-            </select>
-          ) : null}
 
-          <Button type="button" size="sm" variant="outline" onClick={() => setRunsModalOpen(true)}>
-            <History className="h-3.5 w-3.5" />
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-h-9 xl:hidden"
+            onClick={() => setMobilePane((m) => (m === 'list' ? 'detail' : 'list'))}
+            aria-expanded={mobilePane === 'detail'}
+            data-testid="toggle-anomaly-view-btn"
+          >
+            {mobilePane === 'detail' ? (
+              <>
+                <ListFilter className="h-3.5 w-3.5" aria-hidden="true" />
+                Anomaly List ({formatCount(totalAnomalies)})
+              </>
+            ) : (
+              <>
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                View Detail
+              </>
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-h-9"
+            onClick={() => setRunsModalOpen(true)}
+          >
+            <History className="h-3.5 w-3.5" aria-hidden="true" />
             Evaluation Runs
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setRulesModalOpen(true)}>
-            <Settings className="h-3.5 w-3.5" />
-            {isAdmin ? 'Configure Rules' : 'View Rules'}
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-h-9"
+            onClick={() => setRulesModalOpen(true)}
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            {perms.canEditRules ? 'Configure Rules' : 'View Rules'}
           </Button>
-          {isAdmin ? (
+
+          {perms.canRunDetection ? (
             <Button
               type="button"
               size="sm"
+              className="min-h-9"
               isLoading={triggerRunMutation.isPending}
+              disabled={triggerRunMutation.isPending}
               onClick={() => triggerRunMutation.mutate()}
             >
-              <Play className="h-3.5 w-3.5" />
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
               Run Detection
             </Button>
           ) : null}
         </div>
       </div>
 
-      {/* Overview KPI Strip */}
-      {ov ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          <StatCard label="Total Detected" value={ov.totalAnomalies} icon={<Activity className="h-4 w-4 text-primary" />} />
-          <StatCard label="Open Review" value={ov.openCount} icon={<AlertTriangle className="h-4 w-4 text-danger" />} />
-          <StatCard label="High Severity Open" value={ov.highSeverityOpenCount} icon={<ShieldAlert className="h-4 w-4 text-danger" />} />
-          <StatCard label="Under Review" value={ov.underReviewCount + ov.acknowledgedCount} icon={<Clock className="h-4 w-4 text-warning" />} />
-          <StatCard label="Resolved" value={ov.resolvedCount} icon={<CheckCircle2 className="h-4 w-4 text-success" />} />
-        </div>
-      ) : null}
-
-      {/* Visual Breakdown (API-driven only when data exists) */}
-      {ov && ov.totalAnomalies > 0 ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
-              Anomalies by Category
-            </h2>
-            <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={ov.byCategory}>
-                  <CartesianGrid {...CHART_GRID_PROPS} />
-                  <XAxis dataKey="category" tick={CHART_AXIS_TICK_COMPACT} />
-                  <YAxis allowDecimals={false} tick={CHART_AXIS_TICK_COMPACT} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Bar dataKey="count" name="Anomalies" fill={CHART_COLORS.primary} radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+      {/* 4-Card Compact Role-Scoped KPI Summary (Complete Filtered Dataset) */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              {activeFilterCount > 0 ? 'Matching Anomalies' : 'Total Anomalies'}
+            </span>
+            <Activity className="h-4 w-4 text-primary" aria-hidden="true" />
           </div>
-
-          <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
-            <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
-              Detection Trend (30 Days)
-            </h2>
-            <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={ov.recentTrend.slice(-14)}>
-                  <CartesianGrid {...CHART_GRID_PROPS} />
-                  <XAxis dataKey="date" tick={CHART_AXIS_TICK_COMPACT} />
-                  <YAxis allowDecimals={false} tick={CHART_AXIS_TICK_COMPACT} />
-                  <Tooltip contentStyle={TOOLTIP_STYLE} />
-                  <Line type="monotone" dataKey="count" name="Total" stroke={CHART_COLORS.primary} strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="highSeverity" name="High Severity" stroke={CHART_COLORS.secondary} strokeWidth={2} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+            {formatCount(kpis.total)}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {activeFilterCount > 0
+              ? `${activeFilterCount} filter(s) active`
+              : 'Across your authorized scope'}
+          </p>
         </div>
-      ) : null}
 
-      {/* Master-Detail Anomaly List + Review Drawer */}
-      <div className="flex min-h-[540px] flex-col gap-4 lg:flex-row">
-        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xs lg:w-96">
-          <div className="border-b border-border bg-surface-subtle/50 p-3 space-y-2.5">
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              High Severity
+            </span>
+            <ShieldAlert className="h-4 w-4 text-danger-text" aria-hidden="true" />
+          </div>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+            {formatCount(kpis.highTotal)}
+          </p>
+          <p className="mt-0.5 text-[11px] tabular-nums text-muted">
+            {formatCount(kpis.highOpen)} active / unresolved
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              Open & In Review
+            </span>
+            <Clock className="h-4 w-4 text-warning-text" aria-hidden="true" />
+          </div>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+            {formatCount(kpis.unresolved)}
+          </p>
+          <p className="mt-0.5 text-[11px] tabular-nums text-muted">
+            {formatCount(kpis.open)} open · {formatCount(kpis.inReview)} acknowledged/review
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium uppercase tracking-wide text-muted">
+              Resolved
+            </span>
+            <CheckCircle2 className="h-4 w-4 text-success-text" aria-hidden="true" />
+          </div>
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-foreground">
+            {formatCount(kpis.resolved)}
+          </p>
+          <p className="mt-0.5 text-[11px] tabular-nums text-muted">
+            {formatCount(kpis.dismissed)} dismissed
+          </p>
+        </div>
+      </div>
+
+      {/* Filtered Analytics Charts */}
+      {ov ? <AnomalyChartsSection overview={ov} /> : null}
+
+      {/* Master-Detail Anomaly List & Detail Pane */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        {/* Left List & Filter Rail */}
+        <aside
+          className={`w-full shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-xs xl:flex xl:w-[380px] 2xl:w-[400px] ${
+            mobilePane === 'list' || totalAnomalies === 0 ? 'flex' : 'hidden'
+          }`}
+          aria-label="Anomaly list and filters"
+        >
+          <div className="space-y-2.5 border-b border-border bg-surface-subtle/40 p-3.5">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted" />
-              <input
+              <Input
                 type="text"
-                value={search}
+                value={searchInput}
                 onChange={(e) => {
-                  setSearch(e.target.value);
+                  setSearchInput(e.target.value);
                   setPage(1);
                 }}
-                aria-label="Search anomalies by title, rule, or summary"
-                placeholder="Search title, rule, summary..."
-                className="h-8 w-full rounded-lg border border-border bg-surface pl-8 pr-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                aria-label="Search anomalies by title, rule, entity, or summary"
+                placeholder="Search title, rule, employee, team..."
+                className="h-9 pl-8 pr-8 text-xs"
               />
+              {searchInput ? (
+                <button
+                  type="button"
+                  aria-label="Clear anomaly search"
+                  onClick={() => {
+                    setSearchInput('');
+                    setDebouncedSearch('');
+                    setPage(1);
+                  }}
+                  className="absolute right-2 top-2 rounded p-0.5 text-muted hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <select
-                aria-label="Filter anomalies by category"
-                value={categoryFilter}
-                onChange={(e) => {
-                  setCategoryFilter(e.target.value as AnomalyCategory | 'ALL');
-                  setPage(1);
-                }}
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground"
-              >
-                <option value="ALL">All Categories</option>
-                <option value="ATTENDANCE">Attendance</option>
-                <option value="VISITS">Visits</option>
-                <option value="ASSIGNMENTS">Assignments</option>
-                <option value="WORKFORCE">Workforce</option>
-                <option value="CUSTOMERS">Customers</option>
-              </select>
-
-              <select
-                aria-label="Filter anomalies by severity"
+              <Select
+                id="anomalies-filter-severity"
+                label="Severity"
                 value={severityFilter}
-                onChange={(e) => {
-                  setSeverityFilter(e.target.value as AnomalySeverity | 'ALL');
+                onChange={(val) => {
+                  setSeverityFilter(val as AnomalySeverity | 'ALL');
                   setPage(1);
                 }}
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground"
-              >
-                <option value="ALL">All Severities</option>
-                <option value="HIGH">High</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="LOW">Low</option>
-              </select>
+                options={ANOMALY_SEVERITY_OPTIONS}
+              />
 
-              <select
-                aria-label="Filter anomalies by status"
+              <Select
+                id="anomalies-filter-status"
+                label="Status"
                 value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value as AnomalyStatus | 'ALL');
+                onChange={(val) => {
+                  setStatusFilter(val as AnomalyStatus | 'ALL');
                   setPage(1);
                 }}
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground"
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="OPEN">Open</option>
-                <option value="ACKNOWLEDGED">Acknowledged</option>
-                <option value="UNDER_REVIEW">Under Review</option>
-                <option value="RESOLVED">Resolved</option>
-                <option value="DISMISSED">Dismissed</option>
-              </select>
+                options={ANOMALY_STATUS_OPTIONS}
+              />
 
-              <select
-                aria-label="Sort anomalies"
+              <Select
+                id="anomalies-filter-category"
+                label="Anomaly Type"
+                value={categoryFilter}
+                onChange={(val) => {
+                  setCategoryFilter(val as AnomalyCategory | 'ALL');
+                  setPage(1);
+                }}
+                options={ANOMALY_CATEGORY_OPTIONS}
+              />
+
+              <Select
+                id="anomalies-filter-sort"
+                label="Sort By"
                 value={sortBy}
-                onChange={(e) =>
-                  setSortBy(e.target.value as 'lastDetectedAt' | 'severity' | 'occurrenceCount')
-                }
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-foreground"
-              >
-                <option value="lastDetectedAt">Newest Detected</option>
-                <option value="severity">Highest Severity</option>
-                <option value="occurrenceCount">Most Recurring</option>
-              </select>
+                onChange={(val) => setSortBy(val as AnomalySortBy)}
+                options={ANOMALY_SORT_OPTIONS}
+              />
             </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2 text-xs"
+                aria-expanded={moreFiltersOpen}
+                onClick={() => setMoreFiltersOpen((v) => !v)}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                More Filters
+                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </Button>
+              {activeFilterCount > 0 ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 px-2 text-xs text-muted hover:text-foreground"
+                  onClick={resetAllFilters}
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                  Reset Filters
+                </Button>
+              ) : null}
+            </div>
+
+            {moreFiltersOpen ? (
+              <div className="space-y-2.5 border-t border-border/70 pt-2.5">
+                <Select
+                  id="anomalies-filter-rule"
+                  label="Detection Rule"
+                  value={ruleFilter}
+                  onChange={(val) => {
+                    setRuleFilter(val);
+                    setPage(1);
+                  }}
+                  options={ANOMALY_RULE_OPTIONS}
+                />
+
+                {perms.canFilterTeams && teams.length > 0 ? (
+                  <VisitEntityPicker
+                    id="anomalies-filter-team"
+                    label="Authorized Team"
+                    placeholder="All Authorized Teams"
+                    searchPlaceholder="Search teams..."
+                    value={teamFilter}
+                    onChange={(val) => {
+                      setTeamFilter(val);
+                      setPage(1);
+                    }}
+                    isLoading={filtersQuery.isLoading}
+                    options={[
+                      { value: '', label: 'All Authorized Teams' },
+                      ...teams.map((tm) => ({ value: tm.id, label: tm.name })),
+                    ]}
+                  />
+                ) : null}
+
+                {perms.canFilterEmployees && employees.length > 0 ? (
+                  <VisitEntityPicker
+                    id="anomalies-filter-employee"
+                    label="Authorized Employee"
+                    placeholder="All Authorized Employees"
+                    searchPlaceholder="Search name or code..."
+                    value={employeeFilter}
+                    onChange={(val) => {
+                      setEmployeeFilter(val);
+                      setPage(1);
+                    }}
+                    isLoading={filtersQuery.isLoading}
+                    options={[
+                      { value: '', label: 'All Authorized Employees' },
+                      ...employees.map((emp) => ({
+                        value: emp.id,
+                        label: `${emp.firstName} ${emp.lastName}`,
+                        sublabel: emp.employeeCode ?? undefined,
+                      })),
+                    ]}
+                  />
+                ) : null}
+
+                <Select
+                  id="anomalies-filter-date-preset"
+                  label="Date Range"
+                  value={datePreset}
+                  onChange={(val) => handleDatePresetChange(val as AnomalyDatePreset)}
+                  options={[
+                    { value: 'all', label: 'All Observation Windows' },
+                    { value: 'last_7_days', label: 'Last 7 Days' },
+                    { value: 'last_30_days', label: 'Last 30 Days' },
+                    { value: 'this_month', label: 'This Month' },
+                    { value: 'custom', label: 'Custom Date Range' },
+                  ]}
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <Label htmlFor="anomalies-filter-start">From</Label>
+                    <Input
+                      id="anomalies-filter-start"
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => {
+                        setDatePreset('custom');
+                        setStartDate(e.target.value);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="anomalies-filter-end">To</Label>
+                    <Input
+                      id="anomalies-filter-end"
+                      type="date"
+                      value={endDate}
+                      onChange={(e) => {
+                        setDatePreset('custom');
+                        setEndDate(e.target.value);
+                        setPage(1);
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {dateFilterInvalid && dateValidation.error ? (
+                  <InlineErrorBanner message={dateValidation.error} />
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
-          <div className="flex-1 divide-y divide-border/70 overflow-y-auto">
-            {listQuery.isLoading ? (
+          {/* Paginated Anomaly List */}
+          <div className="max-h-[620px] divide-y divide-border/70 overflow-y-auto">
+            {listQuery.isFetching && anomalyList.length === 0 ? (
               <div className="p-3">
-                <ListSkeleton rows={5} label="Loading anomalies" />
+                <AnomalyListSkeleton rows={5} />
               </div>
             ) : anomalyList.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted">
-                No operational anomalies matched the selected filters.
+              <div className="space-y-3 p-6 text-center">
+                <p className="text-xs font-medium text-foreground">
+                  {activeFilterCount > 0
+                    ? 'No operational anomalies match these filters.'
+                    : 'No operational anomalies detected yet.'}
+                </p>
+                <p className="text-[11px] text-muted">
+                  {activeFilterCount > 0
+                    ? 'Adjust or reset filters to inspect all detected observations.'
+                    : 'Trigger an authorized evaluation run or wait for the scheduled scan.'}
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  {activeFilterCount > 0 ? (
+                    <Button type="button" size="sm" variant="outline" onClick={resetAllFilters}>
+                      Reset Filters
+                    </Button>
+                  ) : null}
+                  {activeFilterCount === 0 && perms.canRunDetection ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      isLoading={triggerRunMutation.isPending}
+                      onClick={() => triggerRunMutation.mutate()}
+                    >
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                      Run Detection
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             ) : (
               anomalyList.map((item) => {
                 const isSelected = item.id === selectedId;
+                const statusMeta = ANOMALY_STATUS_META[item.status];
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSelectedAnomalyId(item.id)}
-                    className={`flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors ${
+                    data-anomaly-item="true"
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => {
+                      setManualAnomalyId(item.id);
+                      setMobilePane('detail');
+                    }}
+                    className={`flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                       isSelected
-                        ? 'bg-primary-tint/60 border-l-2 border-l-primary'
+                        ? 'border-l-4 border-l-primary bg-primary-tint/50'
                         : 'hover:bg-surface-subtle/60'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Badge variant={SEVERITY_BADGE[item.severity]} className="text-[10px]">
-                          {item.severity}
-                        </Badge>
-                        <Badge variant={STATUS_BADGE[item.status]} className="text-[10px]">
-                          {item.status}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <SeverityBadge severity={item.severity} />
+                        <Badge variant={statusMeta.variant} className="text-[10px]">
+                          {statusMeta.label}
                         </Badge>
                       </div>
-                      <span className="text-[10px] text-muted">
-                        x{item.occurrenceCount}
+                      <span className="text-[10px] font-medium tabular-nums text-muted">
+                        x{formatCount(item.occurrenceCount)}
                       </span>
                     </div>
+
                     <p className="line-clamp-2 text-xs font-semibold text-foreground">
                       {item.title}
                     </p>
-                    <div className="flex items-center justify-between text-[11px] text-muted">
-                      <span>{item.teamName ?? item.employeeName ?? item.customerName ?? item.category}</span>
-                      <span>{new Date(item.lastDetectedAt).toLocaleDateString()}</span>
+                    <p className="line-clamp-1 text-[11px] text-muted">{item.summary}</p>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                      <span className="truncate">{buildAnomalyEntityLabel(item)}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {new Date(item.lastDetectedAt).toLocaleDateString()}
+                      </span>
                     </div>
                   </button>
                 );
@@ -563,42 +901,64 @@ export function AnomaliesWorkspace({
             )}
           </div>
 
-          {(listQuery.data?.meta.totalPages ?? 1) > 1 ? (
-            <div className="flex items-center justify-between border-t border-border bg-surface-subtle/40 px-3 py-2 text-xs">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                Prev
-              </Button>
-              <span className="text-muted">
-                Page {page} / {listQuery.data?.meta.totalPages ?? 1}
+          {/* Pagination Footer */}
+          {totalAnomalies > 0 ? (
+            <div className="flex items-center justify-between border-t border-border bg-surface-subtle/40 px-3 py-2 text-[11px] text-muted">
+              <span className="tabular-nums">
+                Showing {formatCount(rangeStart)}–{formatCount(rangeEnd)} of{' '}
+                {formatCount(totalAnomalies)}
               </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={page >= (listQuery.data?.meta.totalPages ?? 1)}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-              </Button>
+              {totalPages > 1 ? (
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="min-h-9 min-w-9"
+                    disabled={page <= 1}
+                    aria-label="Previous page"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                  <span className="tabular-nums">
+                    {page}/{totalPages}
+                  </span>
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="min-h-9 min-w-9"
+                    disabled={page >= totalPages}
+                    aria-label="Next page"
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </aside>
 
-        {/* Detail View */}
-        <section className="flex-1 overflow-y-auto rounded-xl border border-border bg-surface p-5 shadow-xs">
+        {/* Right Detail Pane */}
+        <section
+          className={`min-w-0 flex-1 rounded-xl border border-border bg-surface p-4 shadow-xs sm:p-6 ${
+            mobilePane === 'detail' && totalAnomalies > 0 ? 'block' : 'hidden xl:block'
+          }`}
+          aria-label="Selected operational anomaly detail"
+        >
           {!selectedId ? (
             <EmptyState
-              title="No anomalies to inspect"
-              description="Select a detected operational anomaly on the left or trigger an authorized detection run."
+              title="No anomaly selected"
+              description={
+                activeFilterCount > 0
+                  ? 'No anomalies match your current filters. Clear filters to view observations.'
+                  : 'Select an operational anomaly from the list or run detection to inspect findings.'
+              }
             />
           ) : detailQuery.isLoading ? (
-            <DetailDrawerSkeleton sections={3} />
+            <AnomalyDetailSkeleton />
           ) : detailQuery.isError || !detailQuery.data ? (
             <ErrorState
               description={
@@ -609,20 +969,27 @@ export function AnomaliesWorkspace({
               onRetry={() => void detailQuery.refetch()}
             />
           ) : (
-            <AnomalyDetailPanel
+            <AnomalyDetailView
               anomaly={detailQuery.data}
               history={historyQuery.data ?? []}
+              historyLoading={historyQuery.isLoading}
+              historyError={historyQuery.isError}
+              onRetryHistory={() => void historyQuery.refetch()}
               reviewNotes={reviewNotes}
               onReviewNotesChange={setReviewNotes}
-              onStatusUpdate={(status) =>
+              onImmediateStatusUpdate={(status) =>
                 statusMutation.mutate({
                   id: detailQuery.data.id,
                   status,
+                  expectedStatus: detailQuery.data.status,
                   notes: reviewNotes.trim() || undefined,
                 })
               }
+              onRequestConfirmStatus={(status) => setPendingConfirmStatus(status)}
               isUpdatingStatus={statusMutation.isPending}
-              onExplain={(force) => explainMutation.mutate({ id: detailQuery.data.id, force })}
+              onExplain={(force) =>
+                explainMutation.mutate({ id: detailQuery.data.id, force })
+              }
               isExplaining={explainMutation.isPending}
               onDiscuss={() => discussMutation.mutate(detailQuery.data.id)}
               isDiscussing={discussMutation.isPending}
@@ -631,513 +998,51 @@ export function AnomaliesWorkspace({
         </section>
       </div>
 
+      {/* Confirmation Dialog for Resolve / Dismiss / Reopen */}
+      <AnomalyStatusConfirmModal
+        anomaly={detailQuery.data ?? null}
+        targetStatus={pendingConfirmStatus}
+        reviewNotes={reviewNotes}
+        onReviewNotesChange={setReviewNotes}
+        isPending={statusMutation.isPending}
+        onClose={() => {
+          if (!statusMutation.isPending) setPendingConfirmStatus(null);
+        }}
+        onConfirm={() => {
+          if (!detailQuery.data || !pendingConfirmStatus) return;
+          statusMutation.mutate({
+            id: detailQuery.data.id,
+            status: pendingConfirmStatus,
+            expectedStatus: detailQuery.data.status,
+            notes: reviewNotes.trim(),
+          });
+        }}
+      />
+
       {/* Rule Configuration Modal */}
-      <Modal
+      <AnomalyRulesModal
         open={rulesModalOpen}
         onClose={() => setRulesModalOpen(false)}
-        title="Anomaly Rule Registry & Thresholds"
-        description={
-          isAdmin
-            ? 'Adjust thresholds safely; updates increment rule version for auditability.'
-            : 'Read-only view of active anomaly rules and sample-size safeguards.'
-        }
-      >
-        <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-1 text-xs">
-          {rulesQuery.isLoading ? (
-            <ListSkeleton rows={4} label="Loading anomaly rules" />
-          ) : (
-            (rulesQuery.data ?? []).map((rule) => (
-              <RuleConfigCard
-                key={rule.ruleCode}
-                rule={rule}
-                canEdit={isAdmin}
-                isSaving={updateRuleMutation.isPending}
-                onSave={(payload) => updateRuleMutation.mutate(payload)}
-              />
-            ))
-          )}
-        </div>
-      </Modal>
+        canEdit={perms.canEditRules}
+        rules={rulesQuery.data ?? []}
+        isLoading={rulesQuery.isLoading}
+        isError={rulesQuery.isError}
+        errorMessage={rulesQuery.error instanceof Error ? rulesQuery.error.message : undefined}
+        onRetry={() => void rulesQuery.refetch()}
+        isSaving={updateRuleMutation.isPending}
+        onSave={(payload) => updateRuleMutation.mutate(payload)}
+      />
 
       {/* Detection Run History Modal */}
-      <Modal
+      <AnomalyRunsModal
         open={runsModalOpen}
         onClose={() => setRunsModalOpen(false)}
-        title="Detection Evaluation Runs"
-        description="Scheduled and manual operational evaluation execution history."
-      >
-        <div className="max-h-[65vh] space-y-2.5 overflow-y-auto text-xs">
-          {runsQuery.isLoading ? (
-            <ListSkeleton rows={4} label="Loading detection runs" />
-          ) : (runsQuery.data?.length ?? 0) === 0 ? (
-            <p className="py-6 text-center text-muted">No anomaly evaluation runs recorded yet.</p>
-          ) : (
-            runsQuery.data?.map((run) => (
-              <div
-                key={run.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface p-3"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="outline" className="text-[10px]">
-                      {run.triggerType}
-                    </Badge>
-                    <Badge
-                      variant={
-                        run.status === 'COMPLETED'
-                          ? 'success'
-                          : run.status === 'FAILED'
-                            ? 'danger'
-                            : 'warning'
-                      }
-                      className="text-[10px]"
-                    >
-                      {run.status}
-                    </Badge>
-                    {run.organizationName ? (
-                      <span className="font-semibold text-foreground">{run.organizationName}</span>
-                    ) : null}
-                  </div>
-                  <p className="text-[11px] text-muted">
-                    Created {new Date(run.createdAt).toLocaleString()} · Evaluated {run.evaluatedRuleCount} · Detected {run.detectedCount} · Insufficient Data {run.insufficientDataCount} · Skipped {run.skippedCount}
-                  </p>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </Modal>
-    </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon,
-}: {
-  label: string;
-  value: number;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted">{label}</span>
-        {icon}
-      </div>
-      <p className="mt-1.5 text-2xl font-semibold text-foreground">{value}</p>
-    </div>
-  );
-}
-
-function AnomalyDetailPanel({
-  anomaly,
-  history,
-  reviewNotes,
-  onReviewNotesChange,
-  onStatusUpdate,
-  isUpdatingStatus,
-  onExplain,
-  isExplaining,
-  onDiscuss,
-  isDiscussing,
-}: {
-  anomaly: OperationalAnomalyRecord;
-  history: Array<{
-    id: string;
-    actorName: string | null;
-    previousStatus: AnomalyStatus;
-    newStatus: AnomalyStatus;
-    reviewNotes: string | null;
-    createdAt: string;
-  }>;
-  reviewNotes: string;
-  onReviewNotesChange: (v: string) => void;
-  onStatusUpdate: (s: AnomalyStatus) => void;
-  isUpdatingStatus: boolean;
-  onExplain: (force: boolean) => void;
-  isExplaining: boolean;
-  onDiscuss: () => void;
-  isDiscussing: boolean;
-}) {
-  const moduleLink =
-    anomaly.category === 'ATTENDANCE'
-      ? '/attendance'
-      : anomaly.category === 'VISITS'
-        ? '/visits'
-        : anomaly.category === 'ASSIGNMENTS'
-          ? '/assignments'
-          : anomaly.category === 'CUSTOMERS'
-            ? '/customers'
-            : '/workforce';
-
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Badge variant={SEVERITY_BADGE[anomaly.severity]}>{anomaly.severity}</Badge>
-            <Badge variant={STATUS_BADGE[anomaly.status]}>{anomaly.status}</Badge>
-            <Badge variant="outline">{anomaly.category}</Badge>
-            <Badge variant="outline">{anomaly.detectionMethod}</Badge>
-            <Badge variant="outline">
-              {anomaly.ruleCode} (v{anomaly.ruleVersion})
-            </Badge>
-          </div>
-          <h2 className="text-lg font-semibold text-foreground">{anomaly.title}</h2>
-          <p className="text-xs text-muted">
-            Window: {anomaly.observationStart.slice(0, 10)} to {anomaly.observationEnd.slice(0, 10)} · First detected {new Date(anomaly.firstDetectedAt).toLocaleString()} · Occurrences: {anomaly.occurrenceCount}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={moduleLink}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-subtle"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            Inspect Records
-          </Link>
-          <Button type="button" size="sm" variant="outline" isLoading={isDiscussing} onClick={onDiscuss}>
-            <MessageSquare className="h-3.5 w-3.5" />
-            Discuss with AI
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            isLoading={isExplaining}
-            onClick={() => onExplain(anomaly.explanationStatus !== 'NOT_REQUESTED')}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {anomaly.aiExplanation ? 'Refresh Explanation' : 'Generate AI Explanation'}
-          </Button>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border bg-surface-subtle/50 p-4">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-          Detected Observation Summary
-        </h3>
-        <p className="mt-1.5 text-sm text-foreground">{anomaly.summary}</p>
-      </div>
-
-      {/* Deterministic Metrics vs Baseline */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="rounded-xl border border-border bg-surface p-3.5">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">
-            Observed Metric
-          </h4>
-          <dl className="mt-2 space-y-1 text-xs">
-            {Object.entries(anomaly.observedMetric).map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-2">
-                <dt className="text-muted">{k}</dt>
-                <dd className="font-semibold text-foreground">{String(v)}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-
-        <div className="rounded-xl border border-border bg-surface p-3.5">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">
-            Baseline / Threshold
-          </h4>
-          <dl className="mt-2 space-y-1 text-xs">
-            {anomaly.baselineMetric ? (
-              Object.entries(anomaly.baselineMetric).map(([k, v]) => (
-                <div key={k} className="flex justify-between gap-2">
-                  <dt className="text-muted">{k}</dt>
-                  <dd className="font-semibold text-foreground">{String(v)}</dd>
-                </div>
-              ))
-            ) : (
-              <p className="text-muted">Threshold-based deterministic evaluation.</p>
-            )}
-          </dl>
-        </div>
-      </div>
-
-      {/* Supporting Evidence & Limitations */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="rounded-xl border border-border bg-surface p-3.5 text-xs">
-          <h4 className="font-semibold uppercase tracking-wide text-muted">Supporting Evidence</h4>
-          <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-surface-subtle p-2.5 text-[11px] text-foreground">
-            {JSON.stringify(anomaly.evidence, null, 2)}
-          </pre>
-        </div>
-
-        <div className="rounded-xl border border-border bg-surface p-3.5 text-xs">
-          <h4 className="font-semibold uppercase tracking-wide text-muted">
-            Data Limitations & Responsible Use
-          </h4>
-          <ul className="mt-2 list-disc space-y-1 pl-4 text-muted">
-            {anomaly.limitations.length > 0 ? (
-              anomaly.limitations.map((lim, i) => <li key={i}>{lim}</li>)
-            ) : (
-              <li>Observations support management review and do not imply fault or misconduct.</li>
-            )}
-          </ul>
-        </div>
-      </div>
-
-      {/* AI / System Explanation */}
-      {anomaly.aiExplanation ? (
-        <div className="rounded-xl border border-primary/25 bg-primary-tint/25 p-4 space-y-2.5 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold uppercase tracking-wide text-primary">
-              Management Review Explanation
-            </span>
-            <Badge variant={anomaly.aiExplanation.isSystemFallback ? 'warning' : 'success'}>
-              {anomaly.aiExplanation.isSystemFallback
-                ? 'System-Generated Fallback'
-                : `AI Synthesized (${anomaly.aiExplanation.model ?? 'Gemini'})`}
-            </Badge>
-          </div>
-          <p className="text-sm text-foreground">{anomaly.aiExplanation.summary}</p>
-          <p className="text-muted">
-            <strong>Why review is needed:</strong> {anomaly.aiExplanation.whyReviewNeeded}
-          </p>
-          {anomaly.aiExplanation.suggestedReviewSteps.length > 0 ? (
-            <div>
-              <p className="font-semibold text-foreground">Suggested Review Steps:</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted">
-                {anomaly.aiExplanation.suggestedReviewSteps.map((st, idx) => (
-                  <li key={idx}>{st}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {/* Review Actions */}
-      <div className="rounded-xl border border-border bg-surface p-4 space-y-3 text-xs">
-        <h3 className="font-semibold uppercase tracking-wide text-muted">
-          Human Review Workflow
-        </h3>
-        <textarea
-          rows={2}
-          value={reviewNotes}
-          onChange={(e) => onReviewNotesChange(e.target.value)}
-          placeholder="Add review context or resolution notes (required for Resolve, Dismiss, or Reopen)..."
-          className="w-full rounded-lg border border-border bg-surface-subtle p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-        />
-        <div className="flex flex-wrap gap-2">
-          {anomaly.status === 'OPEN' ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              isLoading={isUpdatingStatus}
-              onClick={() => onStatusUpdate('ACKNOWLEDGED')}
-            >
-              Acknowledge
-            </Button>
-          ) : null}
-          {anomaly.status === 'OPEN' || anomaly.status === 'ACKNOWLEDGED' ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              isLoading={isUpdatingStatus}
-              onClick={() => onStatusUpdate('UNDER_REVIEW')}
-            >
-              Start Review
-            </Button>
-          ) : null}
-          {anomaly.status !== 'RESOLVED' && anomaly.status !== 'DISMISSED' ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="success"
-                isLoading={isUpdatingStatus}
-                disabled={reviewNotes.trim().length < 5}
-                onClick={() => onStatusUpdate('RESOLVED')}
-              >
-                Resolve
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                isLoading={isUpdatingStatus}
-                disabled={reviewNotes.trim().length < 5}
-                onClick={() => onStatusUpdate('DISMISSED')}
-              >
-                Dismiss
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              isLoading={isUpdatingStatus}
-              disabled={reviewNotes.trim().length < 5}
-              onClick={() => onStatusUpdate('OPEN')}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reopen
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Review Timeline */}
-      {history.length > 0 ? (
-        <div className="rounded-xl border border-border bg-surface p-4 text-xs">
-          <h3 className="mb-2 font-semibold uppercase tracking-wide text-muted">
-            Review Audit History
-          </h3>
-          <div className="space-y-2">
-            {history.map((ev) => (
-              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-1.5 last:border-b-0">
-                <div>
-                  <span className="font-semibold text-foreground">{ev.actorName ?? 'System'}</span>{' '}
-                  <span className="text-muted">
-                    moved {ev.previousStatus} → {ev.newStatus}
-                  </span>
-                  {ev.reviewNotes ? (
-                    <p className="mt-0.5 text-muted">“{ev.reviewNotes}”</p>
-                  ) : null}
-                </div>
-                <span className="text-[10px] text-muted">
-                  {new Date(ev.createdAt).toLocaleString()}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function RuleConfigCard({
-  rule,
-  canEdit,
-  isSaving,
-  onSave,
-}: {
-  rule: AnomalyRuleConfigurationView;
-  canEdit: boolean;
-  isSaving: boolean;
-  onSave: (payload: {
-    ruleCode: string;
-    enabled?: boolean;
-    observationWindowDays?: number;
-    minimumSampleSize?: number;
-    thresholdConfiguration?: Record<string, number>;
-    resetToDefaults?: boolean;
-  }) => void;
-}) {
-  const [enabled, setEnabled] = React.useState(rule.enabled);
-  const [windowDays, setWindowDays] = React.useState(rule.observationWindowDays);
-  const [minSample, setMinSample] = React.useState(rule.minimumSampleSize);
-  const [thresholds, setThresholds] = React.useState<Record<string, number>>(
-    rule.thresholdConfiguration,
-  );
-
-  return (
-    <div className="rounded-xl border border-border bg-surface p-3.5 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="flex items-center gap-1.5">
-            <Badge variant="outline" className="text-[10px]">{rule.category}</Badge>
-            <span className="font-semibold text-foreground">{rule.name}</span>
-            <span className="text-[10px] text-muted">v{rule.version}</span>
-          </div>
-          <p className="mt-0.5 text-[11px] text-muted">{rule.description}</p>
-        </div>
-
-        {canEdit ? (
-          <label className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-            />
-            Enabled
-          </label>
-        ) : (
-          <Badge variant={rule.enabled ? 'outline' : 'danger'}>
-            {rule.enabled ? 'Enabled' : 'Disabled'}
-          </Badge>
-        )}
-      </div>
-
-      <p className="text-[10px] text-muted">Severity criteria: {rule.severityCriteria}</p>
-
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div>
-          <label className="block text-[10px] text-muted">Window (Days)</label>
-          <input
-            type="number"
-            aria-label={`${rule.name} window days`}
-            disabled={!canEdit}
-            value={windowDays}
-            onChange={(e) => setWindowDays(Number(e.target.value))}
-            className="h-8 w-full rounded border border-border bg-surface-subtle px-2 text-xs text-foreground"
-          />
-        </div>
-        <div>
-          <label className="block text-[10px] text-muted">Min Sample</label>
-          <input
-            type="number"
-            aria-label={`${rule.name} minimum sample size`}
-            disabled={!canEdit}
-            value={minSample}
-            onChange={(e) => setMinSample(Number(e.target.value))}
-            className="h-8 w-full rounded border border-border bg-surface-subtle px-2 text-xs text-foreground"
-          />
-        </div>
-        {Object.entries(thresholds).map(([k, val]) => (
-          <div key={k}>
-            <label className="block truncate text-[10px] text-muted">{k}</label>
-            <input
-              type="number"
-              aria-label={`${rule.name} threshold ${k}`}
-              disabled={!canEdit}
-              value={val}
-              onChange={(e) =>
-                setThresholds((prev) => ({ ...prev, [k]: Number(e.target.value) }))
-              }
-              className="h-8 w-full rounded border border-border bg-surface-subtle px-2 text-xs text-foreground"
-            />
-          </div>
-        ))}
-      </div>
-
-      {canEdit ? (
-        <div className="flex justify-end gap-2 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            disabled={isSaving}
-            onClick={() => onSave({ ruleCode: rule.ruleCode, resetToDefaults: true })}
-          >
-            Reset Defaults
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            isLoading={isSaving}
-            onClick={() =>
-              onSave({
-                ruleCode: rule.ruleCode,
-                enabled,
-                observationWindowDays: windowDays,
-                minimumSampleSize: minSample,
-                thresholdConfiguration: thresholds,
-              })
-            }
-          >
-            Save Rule
-          </Button>
-        </div>
-      ) : null}
+        runs={runsQuery.data ?? []}
+        isLoading={runsQuery.isLoading}
+        isError={runsQuery.isError}
+        errorMessage={runsQuery.error instanceof Error ? runsQuery.error.message : undefined}
+        onRetry={() => void runsQuery.refetch()}
+      />
     </div>
   );
 }

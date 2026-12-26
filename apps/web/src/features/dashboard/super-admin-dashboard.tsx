@@ -33,6 +33,7 @@ import { ChartSkeleton, DashboardSkeleton, ListSkeleton } from '@/components/ui/
 import { EmptyState, ErrorState, InlineErrorBanner } from '@/components/ui/states';
 import {
   CHART_AXIS_TICK,
+  CHART_AXIS_TICK_COMPACT,
   CHART_COLORS,
   CHART_GRID_PROPS,
   TOOLTIP_STYLE,
@@ -55,6 +56,15 @@ import {
   type DashboardDateState,
 } from './dashboard-types';
 import { QuickActionsCard } from './dashboard-widgets';
+
+function formatCompactRoleAxisLabel(roleLabel: string): string {
+  const lower = roleLabel.toLowerCase();
+  if (lower.includes('organization')) return 'Org Admins';
+  if (lower.includes('team')) return 'Team Leads';
+  if (lower.includes('field') || lower.includes('agent')) return 'Field Agents';
+  if (lower.includes('super')) return 'Super Admins';
+  return roleLabel;
+}
 
 export function SuperAdminDashboard() {
   const { user } = useAuth();
@@ -323,7 +333,7 @@ export function SuperAdminDashboard() {
               </div>
               <Link
                 href="/platform/users"
-                className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span>Global users</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -340,14 +350,26 @@ export function SuperAdminDashboard() {
                   <div className="h-72 w-full min-w-0 overflow-hidden">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart
-                        data={platform.roleDistribution}
-                        margin={{ top: 4, right: 8, left: -12, bottom: 4 }}
+                        data={platform.roleDistribution.map((entry) => ({
+                          roleLabel: entry.role,
+                          shortLabel: formatCompactRoleAxisLabel(entry.role),
+                          count: entry.count,
+                        }))}
+                        margin={{ top: 4, right: 8, left: -12, bottom: 10 }}
                       >
                         <CartesianGrid {...CHART_GRID_PROPS} />
-                        <XAxis dataKey="role" tick={CHART_AXIS_TICK} interval={0} />
+                        <XAxis
+                          dataKey="shortLabel"
+                          tick={CHART_AXIS_TICK_COMPACT}
+                          interval={0}
+                        />
                         <YAxis tick={CHART_AXIS_TICK} allowDecimals={false} />
                         <Tooltip
                           contentStyle={TOOLTIP_STYLE}
+                          labelFormatter={(_label, payload) =>
+                            (payload?.[0]?.payload as { roleLabel?: string } | undefined)?.roleLabel ??
+                            String(_label ?? '')
+                          }
                           formatter={(val: unknown) => formatCount(Number(val))}
                         />
                         <Bar
@@ -382,7 +404,7 @@ export function SuperAdminDashboard() {
             </div>
             <Link
               href="/platform/organizations"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>Manage organizations</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -419,7 +441,7 @@ export function SuperAdminDashboard() {
             </div>
             <Link
               href="/settings"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>AI Admin</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -493,7 +515,7 @@ export function SuperAdminDashboard() {
             </div>
             <Link
               href="/settings"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>All logs</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

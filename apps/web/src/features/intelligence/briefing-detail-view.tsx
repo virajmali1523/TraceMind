@@ -184,7 +184,7 @@ export function BriefingDetailView({
               type="button"
               size="sm"
               variant="outline"
-              className="min-h-9 text-danger hover:bg-danger/10"
+              className="min-h-9 text-danger-text hover:bg-danger-tint/70"
               disabled={isDeleting}
               onClick={onRequestDelete}
               data-testid="delete-briefing-btn"
@@ -408,7 +408,12 @@ export function BriefingDetailView({
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
-                <div className="overflow-x-auto rounded-lg border border-border">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Scrollable team comparison table"
+                  className="overflow-x-auto rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
                   <table className="w-full text-left text-xs">
                     <thead className="bg-surface-subtle text-muted">
                       <tr>
@@ -458,7 +463,12 @@ export function BriefingDetailView({
                     <CardDescription>Team-scoped agents at briefing generation</CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <div className="overflow-x-auto rounded-lg border border-border">
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Scrollable field agent snapshot table"
+                      className="overflow-x-auto rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
                       <table className="w-full text-left text-xs">
                         <thead className="bg-surface-subtle text-muted">
                           <tr>
@@ -497,7 +507,12 @@ export function BriefingDetailView({
                     <CardDescription>Most active customer sites in period</CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <div className="overflow-x-auto rounded-lg border border-border">
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Scrollable customer engagement snapshot table"
+                      className="overflow-x-auto rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
                       <table className="w-full text-left text-xs">
                         <thead className="bg-surface-subtle text-muted">
                           <tr>
@@ -579,7 +594,7 @@ export function BriefingDetailView({
                     </div>
                     <Link
                       href="/intelligence?tab=anomalies"
-                      className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                      className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Review <ArrowRight className="h-3 w-3" aria-hidden="true" />
                     </Link>
@@ -636,7 +651,7 @@ export function BriefingDetailView({
                     </div>
                     <Link
                       href="/intelligence?tab=recommendations"
-                      className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+                      className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       Open <ArrowRight className="h-3 w-3" aria-hidden="true" />
                     </Link>

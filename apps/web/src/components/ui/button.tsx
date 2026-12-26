@@ -13,9 +13,9 @@ const buttonVariants = cva(
         outline:
           'border border-border-strong bg-surface text-foreground hover:bg-surface-subtle',
         ghost: 'text-foreground hover:bg-surface-subtle',
-        danger: 'bg-danger text-white hover:bg-danger/90 shadow-xs',
-        destructive: 'bg-danger text-white hover:bg-danger/90 shadow-xs',
-        success: 'bg-success text-white hover:bg-success/90 shadow-xs',
+        danger: 'bg-danger-text text-white hover:bg-[#911c13] shadow-xs',
+        destructive: 'bg-danger-text text-white hover:bg-[#911c13] shadow-xs',
+        success: 'bg-success-text text-white hover:bg-[#12533c] shadow-xs',
         link: 'text-primary underline-offset-4 hover:underline',
       },
       size: {

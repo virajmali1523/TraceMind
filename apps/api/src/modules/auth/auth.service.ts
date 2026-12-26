@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -19,10 +21,12 @@ import {
 import { PrismaService } from '@/database/prisma.service';
 import { AuditService } from '@/modules/audit/audit.service';
 import {
+  ChangePasswordDto,
   ForgotPasswordDto,
   LoginDto,
   RegisterOrganizationDto,
   ResetPasswordDto,
+  UpdateProfileDto,
 } from './dto/auth.dto';
 import { ROLE_DESCRIPTIONS, SYSTEM_ROLE_PERMISSIONS } from './role-defaults';
 import { JwtAccessPayload } from './strategies/jwt.strategy';
@@ -390,6 +394,186 @@ export class AuthService {
     });
 
     return { user: authUser, tokens };
+  }
+
+  async getProfile(actor: AuthenticatedUser): Promise<AuthenticatedUser> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: actor.id, deletedAt: null },
+      include: {
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            industry: true,
+            timezone: true,
+            subscriptionTier: true,
+            isActive: true,
+          },
+        },
+        role: {
+          include: {
+            permissions: {
+              include: { permission: true },
+            },
+          },
+        },
+      },
+    });
+    if (!user) {
+      throw new NotFoundException('Authenticated user not found.');
+    }
+    return {
+      id: user.id,
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      phone: user.phone,
+      organizationId: user.organizationId,
+      role: (user.role.systemRole as SystemRole) ?? actor.role,
+      platform: actor.platform,
+      permissions: user.role.permissions.map((rp) => rp.permission.code as PermissionCode),
+      organization: user.organization
+        ? {
+            id: user.organization.id,
+            name: user.organization.name,
+            slug: user.organization.slug,
+            industry: user.organization.industry,
+            timezone: user.organization.timezone,
+            subscriptionTier: user.organization.subscriptionTier,
+            isActive: user.organization.isActive,
+          }
+        : null,
+    };
+  }
+
+  async updateProfile(
+    actor: AuthenticatedUser,
+    dto: UpdateProfileDto,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<AuthenticatedUser> {
+    const existing = await this.prisma.user.findFirst({
+      where: { id: actor.id, deletedAt: null },
+      select: { id: true, firstName: true, lastName: true, phone: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Authenticated user not found.');
+    }
+
+    const firstName = dto.firstName !== undefined ? dto.firstName.trim() : existing.firstName;
+    const lastName = dto.lastName !== undefined ? dto.lastName.trim() : existing.lastName;
+    const phone =
+      dto.phone !== undefined
+        ? dto.phone === null || dto.phone.trim() === ''
+          ? null
+          : dto.phone.trim()
+        : existing.phone;
+
+    await this.prisma.user.update({
+      where: { id: actor.id },
+      data: { firstName, lastName, phone },
+    });
+
+    await this.auditService.record({
+      organizationId: actor.organizationId ?? null,
+      actorId: actor.id,
+      action: 'auth.profile_updated',
+      resourceType: 'User',
+      resourceId: actor.id,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+      beforeState: {
+        firstName: existing.firstName,
+        lastName: existing.lastName,
+        phone: existing.phone,
+      },
+      afterState: { firstName, lastName, phone },
+    });
+
+    return this.getProfile(actor);
+  }
+
+  async changePassword(
+    actor: AuthenticatedUser,
+    dto: ChangePasswordDto,
+    currentRefreshToken?: string,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<{ changed: true; revokedOtherSessions: number }> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: actor.id, deletedAt: null },
+      select: { id: true, passwordHash: true, organizationId: true },
+    });
+    if (!user) {
+      throw new NotFoundException('Authenticated user not found.');
+    }
+
+    const valid = await argon2.verify(user.passwordHash, dto.currentPassword);
+    if (!valid) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('New password must be different from your current password.');
+    }
+
+    const newHash = await this.hashPassword(dto.newPassword);
+    const currentHash = currentRefreshToken ? this.hashToken(currentRefreshToken) : null;
+
+    const [, revoked] = await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: actor.id },
+        data: { passwordHash: newHash },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: {
+          userId: actor.id,
+          revokedAt: null,
+          ...(currentHash ? { NOT: { tokenHash: currentHash } } : {}),
+        },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    await this.auditService.record({
+      organizationId: user.organizationId,
+      actorId: actor.id,
+      action: 'auth.password_changed',
+      resourceType: 'User',
+      resourceId: actor.id,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+      afterState: { revokedOtherSessions: revoked.count },
+    });
+
+    return { changed: true, revokedOtherSessions: revoked.count };
+  }
+
+  async logoutOtherSessions(
+    actor: AuthenticatedUser,
+    currentRefreshToken?: string,
+    meta?: { ipAddress?: string; userAgent?: string },
+  ): Promise<{ revokedCount: number }> {
+    const currentHash = currentRefreshToken ? this.hashToken(currentRefreshToken) : null;
+    const revoked = await this.prisma.refreshToken.updateMany({
+      where: {
+        userId: actor.id,
+        revokedAt: null,
+        ...(currentHash ? { NOT: { tokenHash: currentHash } } : {}),
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    await this.auditService.record({
+      organizationId: actor.organizationId ?? null,
+      actorId: actor.id,
+      action: 'auth.other_sessions_revoked',
+      resourceType: 'User',
+      resourceId: actor.id,
+      ipAddress: meta?.ipAddress,
+      userAgent: meta?.userAgent,
+      afterState: { revokedCount: revoked.count },
+    });
+
+    return { revokedCount: revoked.count };
   }
 
   async logout(rawRefreshToken?: string, actor?: AuthenticatedUser): Promise<{ loggedOut: true }> {

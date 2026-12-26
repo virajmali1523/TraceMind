@@ -54,6 +54,12 @@ export class ListAnomaliesQueryDto {
   @IsOptional()
   search?: string;
 
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(80)
+  @IsOptional()
+  ruleCode?: string;
+
   @ApiPropertyOptional({ enum: ANOMALY_CATEGORIES })
   @IsIn(ANOMALY_CATEGORIES)
   @IsOptional()
@@ -116,6 +122,48 @@ export class AnomalyOverviewQueryDto {
   @IsOptional()
   teamId?: string;
 
+  @ApiPropertyOptional()
+  @IsUUID()
+  @IsOptional()
+  employeeId?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(80)
+  @IsOptional()
+  ruleCode?: string;
+
+  @ApiPropertyOptional({ enum: ANOMALY_CATEGORIES })
+  @IsIn(ANOMALY_CATEGORIES)
+  @IsOptional()
+  category?: (typeof ANOMALY_CATEGORIES)[number];
+
+  @ApiPropertyOptional({ enum: ANOMALY_SEVERITIES })
+  @IsIn(ANOMALY_SEVERITIES)
+  @IsOptional()
+  severity?: (typeof ANOMALY_SEVERITIES)[number];
+
+  @ApiPropertyOptional({ enum: ANOMALY_STATUSES })
+  @IsIn(ANOMALY_STATUSES)
+  @IsOptional()
+  status?: (typeof ANOMALY_STATUSES)[number];
+
+  @ApiPropertyOptional()
+  @IsDateString()
+  @IsOptional()
+  startDate?: string;
+
+  @ApiPropertyOptional()
+  @IsDateString()
+  @IsOptional()
+  endDate?: string;
+
+  @ApiPropertyOptional()
+  @IsString()
+  @MaxLength(80)
+  @IsOptional()
+  search?: string;
+
   @ApiPropertyOptional({ default: 30 })
   @Type(() => Number)
   @IsInt()
@@ -129,6 +177,11 @@ export class UpdateAnomalyStatusDto {
   @ApiProperty({ enum: ANOMALY_STATUSES })
   @IsIn(ANOMALY_STATUSES)
   status!: (typeof ANOMALY_STATUSES)[number];
+
+  @ApiPropertyOptional({ enum: ANOMALY_STATUSES })
+  @IsIn(ANOMALY_STATUSES)
+  @IsOptional()
+  expectedStatus?: (typeof ANOMALY_STATUSES)[number];
 
   @ApiPropertyOptional({ maxLength: 1000 })
   @IsString()

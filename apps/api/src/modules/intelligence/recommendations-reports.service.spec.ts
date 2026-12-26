@@ -765,4 +765,296 @@ describe('RecommendationEngineService & ReportExporterService (Phase 2B.3.6 Unit
     expect((createCalls[0] as Record<string, unknown>).status).toBe('OPEN');
     expect((createCalls[0] as Record<string, unknown>).evidenceVersion).toBe(2);
   });
+
+  it('Phase 2C.3.15: projects lightweight recommendation lists, validates dates, caches overview, and guards concurrency', async () => {
+    const cache = new Map<string, string>();
+    const recRow = {
+      id: 'rec-proj-1',
+      organizationId: ORG_ID,
+      teamId: TEAM_1,
+      employeeId: EMP_1,
+      customerId: null,
+      sourceAnomalyId: 'anom-1',
+      ruleCode: 'REVIEW_REPEATED_LATE_ATTENDANCE',
+      ruleVersion: 1,
+      category: 'ATTENDANCE',
+      priority: 'HIGH',
+      status: 'OPEN',
+      title: 'Review Repeated Late Attendance: Rohan Kulkarni',
+      summary: '5 late arrivals recorded.',
+      suggestedActions: ['Review schedule'],
+      evidence: {
+        metricReferences: [
+          {
+            metricKey: 'lateCount',
+            label: 'Late Count',
+            observedValue: 5,
+            baselineOrThreshold: 3,
+            unit: 'count',
+            scopeLabel: 'Rohan Kulkarni',
+            periodStart: '2026-12-06',
+            periodEnd: '2026-12-20',
+          },
+        ],
+      },
+      evidenceVersion: 1,
+      limitations: ['Advisory only'],
+      reportingPeriodStart: new Date('2026-12-06T00:00:00Z'),
+      reportingPeriodEnd: new Date('2026-12-20T00:00:00Z'),
+      aiExplanation: null,
+      explanationStatus: 'NOT_REQUESTED',
+      fingerprint: `${ORG_ID}:REVIEW_REPEATED_LATE_ATTENDANCE:employee:${EMP_1}`,
+      firstGeneratedAt: new Date('2026-12-19T08:00:00Z'),
+      lastEvaluatedAt: new Date('2026-12-20T08:00:00Z'),
+      expiresAt: new Date('2027-01-03T00:00:00Z'),
+      reviewedByUserId: null,
+      reviewedByUser: null,
+      reviewedAt: null,
+      implementedAt: null,
+      createdAt: new Date('2026-12-19T08:00:00Z'),
+      updatedAt: new Date('2026-12-20T08:00:00Z'),
+      organization: { name: 'Demo Org' },
+      team: { name: 'Alpha Team' },
+      employee: { firstName: 'Rohan', lastName: 'Kulkarni' },
+      customer: null,
+      sourceAnomaly: { title: 'Repeated late attendance', severity: 'HIGH', status: 'OPEN', ruleCode: 'REPEATED_LATE_ATTENDANCE' },
+    };
+
+    const findManyMock = jest.fn(async (_args?: Record<string, unknown>) => [recRow]);
+    const countMock = jest.fn(async () => 1);
+    const prismaMock = {
+      organization: { findFirst: jest.fn(async () => ({ timezone: 'Asia/Kolkata' })) },
+      operationalRecommendation: {
+        findMany: findManyMock,
+        count: countMock,
+        findFirst: jest.fn(async () => recRow),
+        updateMany: jest.fn(async () => ({ count: 0 })),
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaMock),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    } as unknown as PrismaService;
+
+    const svc = new AIRecommendationService(
+      prismaMock,
+      { requireOrganizationId: () => ORG_ID } as never,
+      {} as never,
+      {} as never,
+      { createInAppNotification: jest.fn() } as never,
+      { record: jest.fn() } as never,
+      {
+        getFlag: jest.fn(async (k: string) => cache.get(k) ?? null),
+        setFlag: jest.fn(async (k: string, v: string) => {
+          cache.set(k, v);
+        }),
+        incrementWithTtl: jest.fn(async () => 2),
+      } as never,
+      makeConfig(),
+    );
+
+    const oaActor: AuthenticatedUser = {
+      id: 'oa-1',
+      organizationId: ORG_ID,
+      email: 'oa@demo.com',
+      firstName: 'Org',
+      lastName: 'Admin',
+      role: SystemRole.ORGANIZATION_ADMIN,
+      platform: 'web',
+      permissions: [],
+      organization: null,
+    };
+
+    // Lightweight list omits heavy blobs
+    const listRes = await svc.listRecommendations(oaActor, { page: 1, limit: 15 });
+    const selectArg = (findManyMock.mock.calls[0]?.[0] as unknown as { select?: Record<string, unknown> })?.select;
+    expect(selectArg).toBeDefined();
+    expect(selectArg?.evidence).toBeUndefined();
+    expect(selectArg?.aiExplanation).toBeUndefined();
+    expect(selectArg?.suggestedActions).toBeUndefined();
+    expect(listRes.items[0]?.source).toBe('ANOMALY_LINKED');
+    expect(listRes.items[0]?.evidence).toEqual({});
+
+    // Detail preserves full evidence & attaches ruleDefinition
+    const detailRes = await svc.getRecommendation(oaActor, 'rec-proj-1');
+    expect(detailRes.ruleDefinition?.ruleCode).toBe('REVIEW_REPEATED_LATE_ATTENDANCE');
+    expect(detailRes.metricReferences).toHaveLength(1);
+
+    // Inverted date bounds rejected cleanly
+    await expect(
+      svc.listRecommendations(oaActor, { startDate: '2026-12-20', endDate: '2026-12-05' }),
+    ).rejects.toThrow(/Start date cannot be after end date/);
+
+    // Overview hits Redis cache on second read
+    await svc.getOverview(oaActor, { days: 30 });
+    await svc.getOverview(oaActor, { days: 30 });
+    expect(findManyMock).toHaveBeenCalledTimes(2); // 1 list + 1 uncached overview
+
+    // Stale concurrency throws 409 Conflict
+    await expect(
+      svc.updateRecommendationStatus({
+        actor: oaActor,
+        recommendationId: 'rec-proj-1',
+        dto: { status: 'ACKNOWLEDGED', expectedStatus: 'IN_PROGRESS' },
+      }),
+    ).rejects.toThrow(/changed concurrently/i);
+  });
+
+  it('Phase 2C.3.16: caches report overview by role/filter, enforces date bounds, verifies checksum on download, and guards retry concurrency', async () => {
+    const cache = new Map<string, string>();
+    const reportRow = {
+      id: 'rep-unit-ov-1',
+      reportType: 'ATTENDANCE',
+      generationMode: 'ON_DEMAND',
+      scopeType: 'TEAM',
+      cadence: 'WEEKLY',
+      organizationId: ORG_ID,
+      teamId: TEAM_1,
+      requestedByUserId: 'oa-1',
+      scheduleId: null,
+      title: 'Attendance Operations Report — Alpha Team (2026-12-01 to 2026-12-07)',
+      periodStartKey: '2026-12-01',
+      periodEndKey: '2026-12-07',
+      isPartialPeriod: false,
+      timezone: 'Asia/Kolkata',
+      filters: null,
+      reportSnapshot: { kpis: { attendanceRate: { current: 95.4 } } },
+      narrativeContent: { executiveSummary: 'Stable attendance across Alpha Team.' },
+      dataSources: [],
+      limitations: ['Leave calendars modeled separately.'],
+      generationStatus: 'COMPLETED',
+      isSystemFallback: true,
+      jobId: 'job-1',
+      provider: 'system-deterministic',
+      model: null,
+      tokenUsage: null,
+      latencyMs: 120,
+      errorCode: null,
+      errorMessage: null,
+      generatedAt: new Date('2026-12-08T08:00:00Z'),
+      expiresAt: null,
+      createdAt: new Date('2026-12-08T07:59:00Z'),
+      organization: { name: 'Demo Org' },
+      team: { name: 'Alpha Team' },
+      requestedByUser: { firstName: 'Org', lastName: 'Admin' },
+      files: [
+        {
+          id: 'file-1',
+          reportId: 'rep-unit-ov-1',
+          format: 'PDF',
+          storageKey: `reports/${ORG_ID}/rep.pdf`,
+          fileName: 'rep.pdf',
+          mimeType: 'application/pdf',
+          fileSizeBytes: 1200,
+          checksum: 'sha256-expected-checksum',
+          generationStatus: 'COMPLETED',
+          errorMessage: null,
+          expiresAt: null,
+          createdAt: new Date('2026-12-08T08:00:00Z'),
+        },
+      ],
+    };
+
+    const failedRow = { ...reportRow, id: 'rep-unit-fail-1', generationStatus: 'FAILED', files: [] };
+    const findManyMock = jest.fn(async () => [reportRow]);
+    const readReportObjectMock = jest.fn(async () => Buffer.from('%PDF-1.4'));
+    const convCreateMock = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: 'conv-1',
+      title: data.title,
+    }));
+
+    const prismaMock = {
+      organization: { findFirst: jest.fn(async () => ({ timezone: 'Asia/Kolkata' })) },
+      team: { findFirst: jest.fn(async () => ({ id: TEAM_1 })) },
+      intelligenceReport: {
+        findMany: findManyMock,
+        count: jest.fn(async () => 1),
+        findFirst: jest.fn(async (args: { where?: { id?: string } }) =>
+          args.where?.id === 'rep-unit-fail-1' ? failedRow : reportRow,
+        ),
+        updateMany: jest.fn(async () => ({ count: 0 })),
+      },
+      aIConversation: {
+        findFirst: jest.fn(async () => null),
+        create: convCreateMock,
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prismaMock),
+      $executeRawUnsafe: jest.fn(async () => 0),
+    } as unknown as PrismaService;
+
+    const svc = new AIReportService(
+      prismaMock,
+      {
+        requireOrganizationId: () => ORG_ID,
+        getTeamLeaderScope: async () => ({ teamIds: [TEAM_1], memberUserIds: [EMP_1] }),
+      } as never,
+      {} as never,
+      {} as never,
+      { readReportObject: readReportObjectMock, deleteReportObject: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      { record: jest.fn() } as never,
+      {
+        getFlag: jest.fn(async (k: string) => cache.get(k) ?? null),
+        setFlag: jest.fn(async (k: string, v: string) => {
+          cache.set(k, v);
+        }),
+        incrementWithTtl: jest.fn(async () => 2),
+      } as never,
+      makeConfig(),
+    );
+
+    const oaActor: AuthenticatedUser = {
+      id: 'oa-1',
+      organizationId: ORG_ID,
+      email: 'oa@demo.com',
+      firstName: 'Org',
+      lastName: 'Admin',
+      role: SystemRole.ORGANIZATION_ADMIN,
+      platform: 'web',
+      permissions: [],
+      organization: null,
+    };
+    const tlActor: AuthenticatedUser = {
+      ...oaActor,
+      id: 'tl-1',
+      role: SystemRole.TEAM_LEADER,
+    };
+
+    const ov1 = await svc.getReportsOverview(oaActor, { days: 30 });
+    const ov2 = await svc.getReportsOverview(oaActor, { days: 30 });
+    expect(ov1.totalReports).toBe(1);
+    expect(ov1.completedCount).toBe(1);
+    expect(ov2.completedCount).toBe(1);
+    expect(findManyMock).toHaveBeenCalledTimes(1); // Warm Redis cache hit
+
+    // Inverted date bounds rejected cleanly
+    await expect(
+      svc.listReports(oaActor, { startDate: '2026-12-20', endDate: '2026-12-01' }),
+    ).rejects.toThrow(/cannot be later/i);
+
+    // Team Leader blocked from ORGANIZATION scopeType filter
+    await expect(
+      svc.listReports(tlActor, { scopeType: 'ORGANIZATION' }),
+    ).rejects.toThrow(/team-scoped reports/i);
+
+    // Download passes SHA-256 checksum to StorageService
+    await svc.downloadReportFile({ actor: oaActor, reportId: 'rep-unit-ov-1', fileId: 'file-1' });
+    expect(readReportObjectMock).toHaveBeenCalledWith(
+      `reports/${ORG_ID}/rep.pdf`,
+      ORG_ID,
+      'sha256-expected-checksum',
+    );
+
+    // Concurrent retry race throws ConflictException
+    await expect(svc.retryReport(oaActor, 'rep-unit-fail-1', 'req-1')).rejects.toThrow(
+      /changed concurrently/i,
+    );
+
+    // Ask TraceMind handoff embeds authorized report metadata cleanly
+    const discussed = await svc.createDiscussionConversation(oaActor, 'rep-unit-ov-1');
+    expect(discussed.conversationId).toBe('conv-1');
+    const summaryText = String(convCreateMock.mock.calls[0]?.[0]?.data?.summaryText ?? '');
+    expect(summaryText).toContain('rep-unit-ov-1');
+    expect(summaryText).toContain('95.4%');
+    expect(summaryText).toContain('System-Generated Narrative');
+  });
 });

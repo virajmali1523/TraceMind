@@ -1,11 +1,13 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, CheckCheck, ExternalLink, Menu, RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { ListSkeleton } from '@/components/ui/skeleton-presets';
+import { NotificationDropdownSkeleton } from '@/components/ui/skeleton-presets';
+import { isSafeNotificationActionUrl } from '@/features/settings/settings-helpers';
 import { useAuth } from '@/providers/auth-provider';
 import { intelligenceService } from '@/services/intelligence.service';
 import { Breadcrumbs } from './breadcrumbs';
@@ -22,7 +24,7 @@ export function Header({
   mobileTriggerRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const router = useRouter();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -77,7 +79,7 @@ export function Header({
       }
     }
     setOpen(false);
-    if (actionUrl) {
+    if (isSafeNotificationActionUrl(actionUrl, user?.role)) {
       router.push(actionUrl);
     }
   };
@@ -92,8 +94,8 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-border bg-surface/95 px-4 backdrop-blur-xs lg:px-6">
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border bg-surface/95 px-2.5 backdrop-blur-xs sm:gap-3 sm:px-4 lg:px-6">
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
         <button
           ref={mobileTriggerRef}
           type="button"
@@ -108,7 +110,7 @@ export function Header({
         <Breadcrumbs />
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
         <OrganizationSwitcher />
 
         <div className="relative" ref={containerRef}>
@@ -146,7 +148,7 @@ export function Header({
                   <button
                     type="button"
                     onClick={() => void handleMarkAll()}
-                    className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-primary transition-colors hover:bg-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
                     Mark all read
@@ -157,7 +159,7 @@ export function Header({
               <div className="max-h-80 divide-y divide-border/70 overflow-y-auto">
                 {notificationsQuery.isLoading ? (
                   <div className="p-3">
-                    <ListSkeleton rows={3} compact label="Loading notifications" />
+                    <NotificationDropdownSkeleton rows={3} />
                   </div>
                 ) : notificationsQuery.isError ? (
                   <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
@@ -199,7 +201,7 @@ export function Header({
                           <p className="break-words text-xs font-semibold text-foreground">
                             {item.title}
                           </p>
-                          {item.actionUrl ? (
+                          {isSafeNotificationActionUrl(item.actionUrl, user?.role) ? (
                             <ExternalLink
                               aria-hidden="true"
                               className="mt-0.5 h-3 w-3 shrink-0 text-muted"
@@ -216,6 +218,16 @@ export function Header({
                     </button>
                   ))
                 )}
+              </div>
+
+              <div className="border-t border-border bg-surface-subtle/40 px-3 py-2 text-center">
+                <Link
+                  href="/settings?tab=notifications"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  View all notifications
+                </Link>
               </div>
             </div>
           ) : null}

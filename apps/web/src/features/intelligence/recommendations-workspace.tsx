@@ -3,72 +3,78 @@
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertCircle,
+  Activity,
+  BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
-  ExternalLink,
+  FileText,
   History,
   Lightbulb,
-  MessageSquare,
+  Link2,
   Play,
-  RotateCcw,
   Search,
-  Sparkles,
+  ShieldAlert,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
-import Link from 'next/link';
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import {
-  CHART_AXIS_TICK,
-  CHART_COLORS,
-  CHART_GRID_PROPS,
-  TOOLTIP_STYLE,
-} from '@/features/analytics/charts-theme';
-import {
-  OperationalRecommendationRecord,
   RecommendationCategory,
+  RecommendationGenerationSource,
   RecommendationPriority,
   RecommendationStatus,
   SystemRole,
 } from '@tracemind/shared-types';
+import { ApiClientError } from '@/lib/api-client';
+import { formatCount } from '@/lib/format';
 import { analyticsService } from '@/services/analytics.service';
 import { intelligenceService } from '@/services/intelligence.service';
 import { useAuth } from '@/providers/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Modal } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select } from '@/components/ui/select';
 import {
-  DetailDrawerSkeleton,
-  IntelligenceWorkspaceSkeleton,
-  ListSkeleton,
+  RecommendationDetailSkeleton,
+  RecommendationListSkeleton,
+  SmartRecommendationsWorkspaceSkeleton,
 } from '@/components/ui/skeleton-presets';
-import { EmptyState, ErrorState } from '@/components/ui/states';
+import { EmptyState, ErrorState, InlineErrorBanner } from '@/components/ui/states';
 import { useToast } from '@/components/ui/toast';
+import { VisitEntityPicker } from '@/features/visits/visit-entity-picker';
+import { RecommendationChartsSection } from './recommendation-charts';
+import {
+  PriorityBadge,
+  RecommendationDetailView,
+  RecStatusBadge,
+} from './recommendation-detail-view';
+import {
+  RecommendationRulesModal,
+  RecommendationRunsModal,
+  RecommendationStatusConfirmModal,
+} from './recommendation-dialogs';
+import {
+  buildRecommendationEntityLabel,
+  buildRecommendationKpiSummary,
+  canRoleAccessRecommendationControls,
+  computeRecommendationDatePresetRange,
+  getRecommendationSource,
+  RECOMMENDATION_CATEGORY_LABELS,
+  RECOMMENDATION_CATEGORY_OPTIONS,
+  RECOMMENDATION_PRIORITY_OPTIONS,
+  RECOMMENDATION_RULE_OPTIONS,
+  RECOMMENDATION_SORT_OPTIONS,
+  RECOMMENDATION_SOURCE_OPTIONS,
+  RECOMMENDATION_STATUS_META,
+  RECOMMENDATION_STATUS_OPTIONS,
+  RecommendationDatePreset,
+  RecommendationSortBy,
+  validateRecommendationDateRange,
+} from './recommendations-helpers';
 
-const PRIORITY_BADGE: Record<RecommendationPriority, 'outline' | 'warning' | 'danger'> = {
-  LOW: 'outline',
-  MEDIUM: 'warning',
-  HIGH: 'danger',
-};
-
-const STATUS_BADGE: Record<
-  RecommendationStatus,
-  'danger' | 'warning' | 'secondary' | 'success' | 'outline'
-> = {
-  OPEN: 'danger',
-  ACKNOWLEDGED: 'warning',
-  IN_PROGRESS: 'secondary',
-  IMPLEMENTED: 'success',
-  DISMISSED: 'outline',
-  EXPIRED: 'outline',
-};
+const LIST_PAGE_SIZE = 15;
 
 export function RecommendationsWorkspace({
   initialRecommendationId,
@@ -83,148 +89,287 @@ export function RecommendationsWorkspace({
 
   const role = user?.role ?? SystemRole.ORGANIZATION_ADMIN;
   const isSuperAdmin = role === SystemRole.SUPER_ADMIN;
-  const isAdmin = role === SystemRole.SUPER_ADMIN || role === SystemRole.ORGANIZATION_ADMIN;
+  const orgTimezone = user?.organization?.timezone ?? 'UTC';
+  const scopeKey = `${user?.id ?? 'anon'}:${role}:${user?.organizationId ?? 'none'}`;
+  const perms = canRoleAccessRecommendationControls(role);
 
-  const [selectedOrgId, setSelectedOrgId] = React.useState<string>('');
-  const [selectedTeamId, setSelectedTeamId] = React.useState<string>('');
-  const [categoryFilter, setCategoryFilter] = React.useState<RecommendationCategory | ''>('');
-  const [priorityFilter, setPriorityFilter] = React.useState<RecommendationPriority | ''>('');
-  const [statusFilter, setStatusFilter] = React.useState<RecommendationStatus | ''>('');
-  const [search, setSearch] = React.useState('');
+  const [searchInput, setSearchInput] = React.useState('');
+  const [debouncedSearch, setDebouncedSearch] = React.useState('');
+  const [categoryFilter, setCategoryFilter] = React.useState<RecommendationCategory | 'ALL'>('ALL');
+  const [priorityFilter, setPriorityFilter] = React.useState<RecommendationPriority | 'ALL'>('ALL');
+  const [statusFilter, setStatusFilter] = React.useState<RecommendationStatus | 'ALL'>('ALL');
+  const [sourceFilter, setSourceFilter] = React.useState<RecommendationGenerationSource | 'ALL'>(
+    'ALL',
+  );
+  const [ruleFilter, setRuleFilter] = React.useState<string>('ALL');
+  const [teamFilter, setTeamFilter] = React.useState<string>('');
+  const [employeeFilter, setEmployeeFilter] = React.useState<string>('');
+  const [datePreset, setDatePreset] = React.useState<RecommendationDatePreset>('all');
+  const [startDate, setStartDate] = React.useState<string>('');
+  const [endDate, setEndDate] = React.useState<string>('');
+  const [sortBy, setSortBy] = React.useState<RecommendationSortBy>('lastEvaluatedAt');
+  const [moreFiltersOpen, setMoreFiltersOpen] = React.useState(false);
   const [page, setPage] = React.useState(1);
-  const [selectedId, setSelectedId] = React.useState<string | null>(
+
+  const [manualRecId, setManualRecId] = React.useState<string | null>(
     initialRecommendationId ?? null,
   );
+  const [mobilePane, setMobilePane] = React.useState<'list' | 'detail'>(
+    initialRecommendationId ? 'detail' : 'list',
+  );
+
+  const [rulesModalOpen, setRulesModalOpen] = React.useState(false);
+  const [runsModalOpen, setRunsModalOpen] = React.useState(false);
   const [reviewNotes, setReviewNotes] = React.useState('');
-  const [showRunsModal, setShowRunsModal] = React.useState(false);
+  const [pendingConfirmStatus, setPendingConfirmStatus] = React.useState<
+    'IMPLEMENTED' | 'DISMISSED' | 'OPEN' | null
+  >(null);
+
+  React.useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const dateValidation = React.useMemo(
+    () => validateRecommendationDateRange(startDate, endDate),
+    [startDate, endDate],
+  );
+  const dateFilterInvalid = !dateValidation.valid;
+
+  const activeFilterCount =
+    (debouncedSearch ? 1 : 0) +
+    (categoryFilter !== 'ALL' ? 1 : 0) +
+    (priorityFilter !== 'ALL' ? 1 : 0) +
+    (statusFilter !== 'ALL' ? 1 : 0) +
+    (sourceFilter !== 'ALL' ? 1 : 0) +
+    (ruleFilter !== 'ALL' ? 1 : 0) +
+    (teamFilter ? 1 : 0) +
+    (employeeFilter ? 1 : 0) +
+    (startDate ? 1 : 0) +
+    (endDate ? 1 : 0);
+
+  const resetAllFilters = () => {
+    setSearchInput('');
+    setDebouncedSearch('');
+    setCategoryFilter('ALL');
+    setPriorityFilter('ALL');
+    setStatusFilter('ALL');
+    setSourceFilter('ALL');
+    setRuleFilter('ALL');
+    setTeamFilter('');
+    setEmployeeFilter('');
+    setDatePreset('all');
+    setStartDate('');
+    setEndDate('');
+    setSortBy('lastEvaluatedAt');
+    setPage(1);
+  };
 
   const filtersQuery = useQuery({
-    queryKey: ['analytics-filters', selectedOrgId],
+    queryKey: ['analytics-filters-for-recommendations', scopeKey],
     queryFn: () =>
       analyticsService.getFilterOptions({
         preset: 'last_30_days',
         startDate: '',
         endDate: '',
-        organizationId: selectedOrgId,
+        organizationId: '',
         teamId: '',
         employeeId: '',
         customerId: '',
       }),
+    enabled: Boolean(user) && !isSuperAdmin && perms.canViewWorkspace,
+    staleTime: 60_000,
   });
 
-  const overviewQuery = useQuery({
-    queryKey: ['recommendations-overview', selectedOrgId, selectedTeamId],
-    queryFn: () =>
-      intelligenceService.getRecommendationsOverview({
-        organizationId: selectedOrgId || undefined,
-        teamId: selectedTeamId || undefined,
-      }),
-  });
-
-  const listQuery = useQuery({
-    queryKey: [
-      'recommendations-list',
-      page,
-      selectedOrgId,
-      selectedTeamId,
+  const sharedFilterParams = React.useMemo(
+    () => ({
+      teamId: teamFilter || undefined,
+      employeeId: employeeFilter || undefined,
+      ruleCode: ruleFilter !== 'ALL' ? ruleFilter : undefined,
+      category: categoryFilter !== 'ALL' ? categoryFilter : undefined,
+      priority: priorityFilter !== 'ALL' ? priorityFilter : undefined,
+      status: statusFilter !== 'ALL' ? statusFilter : undefined,
+      source: sourceFilter !== 'ALL' ? sourceFilter : undefined,
+      startDate: !dateFilterInvalid && startDate ? startDate : undefined,
+      endDate: !dateFilterInvalid && endDate ? endDate : undefined,
+      search: debouncedSearch || undefined,
+    }),
+    [
+      teamFilter,
+      employeeFilter,
+      ruleFilter,
       categoryFilter,
       priorityFilter,
       statusFilter,
-      search,
+      sourceFilter,
+      dateFilterInvalid,
+      startDate,
+      endDate,
+      debouncedSearch,
     ],
+  );
+
+  const overviewQuery = useQuery({
+    queryKey: ['recommendations-overview', scopeKey, sharedFilterParams],
+    queryFn: () =>
+      intelligenceService.getRecommendationsOverview({
+        ...sharedFilterParams,
+        days: 30,
+      }),
+    enabled: Boolean(user) && !isSuperAdmin && perms.canViewWorkspace && !dateFilterInvalid,
+  });
+
+  const listQuery = useQuery({
+    queryKey: ['recommendations-list', scopeKey, page, sortBy, sharedFilterParams],
     queryFn: () =>
       intelligenceService.listRecommendations({
         page,
-        limit: 12,
-        organizationId: selectedOrgId || undefined,
-        teamId: selectedTeamId || undefined,
-        category: categoryFilter || undefined,
-        priority: priorityFilter || undefined,
-        status: statusFilter || undefined,
-        search: search.trim() || undefined,
+        limit: LIST_PAGE_SIZE,
+        sortBy,
+        sortOrder: 'desc',
+        ...sharedFilterParams,
       }),
+    enabled: Boolean(user) && !isSuperAdmin && perms.canViewWorkspace && !dateFilterInvalid,
   });
 
-  const activeId = selectedId ?? listQuery.data?.items[0]?.id ?? null;
+  const items = React.useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items]);
+  const meta = listQuery.data?.meta;
+
+  const activeRecId = React.useMemo(() => {
+    if (manualRecId) return manualRecId;
+    return items[0]?.id ?? null;
+  }, [manualRecId, items]);
 
   const detailQuery = useQuery({
-    queryKey: ['recommendation-detail', activeId],
-    queryFn: () => intelligenceService.getRecommendation(activeId!),
-    enabled: Boolean(activeId),
+    queryKey: ['recommendation-detail', scopeKey, activeRecId],
+    queryFn: () => intelligenceService.getRecommendation(activeRecId!),
+    enabled: Boolean(user) && Boolean(activeRecId) && !isSuperAdmin,
   });
 
   const historyQuery = useQuery({
-    queryKey: ['recommendation-history', activeId],
-    queryFn: () => intelligenceService.getRecommendationHistory(activeId!),
-    enabled: Boolean(activeId),
+    queryKey: ['recommendation-history', scopeKey, activeRecId],
+    queryFn: () => intelligenceService.getRecommendationHistory(activeRecId!),
+    enabled: Boolean(user) && Boolean(activeRecId) && !isSuperAdmin,
+  });
+
+  const rulesQuery = useQuery({
+    queryKey: ['recommendation-rules', scopeKey],
+    queryFn: () => intelligenceService.listRecommendationRules(),
+    enabled: Boolean(user) && rulesModalOpen && !isSuperAdmin,
+    staleTime: 300_000,
   });
 
   const runsQuery = useQuery({
-    queryKey: ['recommendation-runs', selectedOrgId],
-    queryFn: () => intelligenceService.listRecommendationRuns(selectedOrgId || undefined),
-    enabled: showRunsModal,
+    queryKey: ['recommendation-runs', scopeKey],
+    queryFn: () => intelligenceService.listRecommendationRuns(),
+    enabled: Boolean(user) && runsModalOpen && !isSuperAdmin,
   });
 
+  const syncRecommendationCaches = (recommendationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ['recommendations-overview', scopeKey] });
+    void queryClient.invalidateQueries({ queryKey: ['recommendations-list', scopeKey] });
+    void queryClient.invalidateQueries({
+      queryKey: ['recommendation-detail', scopeKey, recommendationId],
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ['recommendation-history', scopeKey, recommendationId],
+    });
+  };
+
   const statusMutation = useMutation({
-    mutationFn: ({ id, status, notes }: { id: string; status: RecommendationStatus; notes?: string }) =>
-      intelligenceService.updateRecommendationStatus(id, { status, notes }),
+    mutationFn: ({
+      id,
+      status,
+      expectedStatus,
+      notes,
+    }: {
+      id: string;
+      status: RecommendationStatus;
+      expectedStatus?: RecommendationStatus;
+      notes?: string;
+    }) => intelligenceService.updateRecommendationStatus(id, { status, expectedStatus, notes }),
     onSuccess: (updated) => {
       setReviewNotes('');
-      void queryClient.invalidateQueries({ queryKey: ['recommendations-overview'] });
-      void queryClient.invalidateQueries({ queryKey: ['recommendations-list'] });
-      void queryClient.invalidateQueries({ queryKey: ['recommendation-detail', updated.id] });
-      void queryClient.invalidateQueries({ queryKey: ['recommendation-history', updated.id] });
+      setPendingConfirmStatus(null);
+      syncRecommendationCaches(updated.id);
+      const label = RECOMMENDATION_STATUS_META[updated.status]?.label ?? updated.status;
       notify({
         tone: 'success',
-        title: 'Recommendation status updated',
-        description: `Status recorded as ${updated.status}. Operational records remain unchanged.`,
+        title: `Recommendation moved to ${label}`,
+        description: 'Status recorded cleanly. Operational records remain unchanged.',
       });
     },
-    onError: (err) =>
+    onError: (err, vars) => {
+      if (err instanceof ApiClientError && err.statusCode === 409) {
+        setPendingConfirmStatus(null);
+        syncRecommendationCaches(vars.id);
+        notify({
+          tone: 'warning',
+          title: 'Status changed concurrently',
+          description: 'Another reviewer updated this recommendation. Latest state loaded.',
+        });
+        return;
+      }
       notify({
         tone: 'error',
         title: 'Unable to update status',
-        description: err instanceof Error ? err.message : 'Provide meaningful review notes where required.',
-      }),
+        description:
+          err instanceof Error
+            ? err.message
+            : 'Provide at least 5 characters of review notes where required.',
+      });
+    },
   });
 
   const enhanceMutation = useMutation({
     mutationFn: ({ id, force }: { id: string; force?: boolean }) =>
       intelligenceService.enhanceRecommendation(id, Boolean(force)),
     onSuccess: (updated) => {
-      void queryClient.invalidateQueries({ queryKey: ['recommendation-detail', updated.id] });
+      void queryClient.invalidateQueries({
+        queryKey: ['recommendation-detail', scopeKey, updated.id],
+      });
       notify({
         tone: 'success',
         title: 'Advisory explanation ready',
         description: updated.aiExplanation?.isSystemFallback
-          ? 'Generated using deterministic fallback rules.'
-          : 'Grounded explanation generated via Gemini.',
+          ? 'Deterministic system fallback generated (AI disabled or unavailable).'
+          : 'Grounded narrative guidance synthesized via Gemini.',
       });
     },
     onError: (err) =>
       notify({
         tone: 'error',
         title: 'Explanation failed',
-        description: err instanceof Error ? err.message : 'AI explanation unavailable.',
+        description: err instanceof Error ? err.message : 'Unable to generate explanation.',
       }),
   });
 
   const discussMutation = useMutation({
     mutationFn: (id: string) => intelligenceService.discussRecommendation(id),
     onSuccess: (res) => onDiscussConversation(res.conversationId),
+    onError: (err) =>
+      notify({
+        tone: 'error',
+        title: 'Unable to open AI discussion',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      }),
   });
 
   const generateMutation = useMutation({
-    mutationFn: () => intelligenceService.triggerRecommendationGeneration(selectedOrgId || undefined),
+    mutationFn: () => intelligenceService.triggerRecommendationGeneration(),
     onSuccess: (res) => {
+      setRunsModalOpen(true);
       notify({
         tone: 'success',
         title: 'Recommendation evaluation queued',
-        description: `Queued ${res.queuedCount} background evaluation job(s).`,
+        description: `Queued ${formatCount(res.queuedCount)} evaluation job(s).`,
       });
-      setTimeout(() => {
-        void queryClient.invalidateQueries({ queryKey: ['recommendations-overview'] });
-        void queryClient.invalidateQueries({ queryKey: ['recommendations-list'] });
+      window.setTimeout(() => {
+        void queryClient.invalidateQueries({ queryKey: ['recommendation-runs', scopeKey] });
+        void queryClient.invalidateQueries({ queryKey: ['recommendations-overview', scopeKey] });
+        void queryClient.invalidateQueries({ queryKey: ['recommendations-list', scopeKey] });
       }, 1500);
     },
     onError: (err) =>
@@ -235,600 +380,620 @@ export function RecommendationsWorkspace({
       }),
   });
 
-  const overview = overviewQuery.data;
-  const items = listQuery.data?.items ?? [];
-  const meta = listQuery.data?.meta;
-  const selectedRec: OperationalRecommendationRecord | undefined = detailQuery.data;
-
-  const orgOptions = filtersQuery.data?.organizations ?? [];
-  const teamOptions = filtersQuery.data?.teams ?? [];
-
-  if (overviewQuery.isLoading && listQuery.isLoading && !overview && !listQuery.data) {
-    return <IntelligenceWorkspaceSkeleton mode="recommendations" />;
-  }
-
-  if (listQuery.isError) {
+  if (!perms.canViewWorkspace) {
     return (
-      <ErrorState
-        description="Unable to load Smart Recommendations."
-        onRetry={() => void listQuery.refetch()}
+      <EmptyState
+        title="Operational Workspace Only"
+        description="Smart Recommendations belong to tenant Organization Admin and Team Leader workspaces."
       />
     );
   }
 
+  const isInitialLoading =
+    overviewQuery.isLoading && listQuery.isLoading && !overviewQuery.data && !listQuery.data;
+  if (isInitialLoading) {
+    return <SmartRecommendationsWorkspaceSkeleton />;
+  }
+
+  if (listQuery.isError && !listQuery.data) {
+    return (
+      <ErrorState
+        title="Unable to load Smart Recommendations"
+        description="Could not fetch operational recommendations from the intelligence service."
+        onRetry={() => {
+          void overviewQuery.refetch();
+          void listQuery.refetch();
+        }}
+      />
+    );
+  }
+
+  const overview = overviewQuery.data;
+  const kpi = buildRecommendationKpiSummary(overview);
+  const selectedRec = detailQuery.data;
+  const teamOptions = filtersQuery.data?.teams ?? [];
+  const employeeOptions = filtersQuery.data?.employees ?? [];
+
+  const teamSelectOptions = [
+    { value: '', label: 'All Authorized Teams' },
+    ...teamOptions.map((t) => ({ value: t.id, label: t.name })),
+  ];
+
+  const handleSelectRec = (id: string) => {
+    setManualRecId(id);
+    setReviewNotes('');
+    setMobilePane('detail');
+  };
+
   return (
-    <div className="space-y-5">
-      {/* Header Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs">
-        <div>
-          <div className="flex items-center gap-2">
-            <Lightbulb className="h-5 w-5 text-primary" />
-            <h2 className="text-base font-bold text-foreground">
+    <div className="space-y-4">
+      {/* Workspace Header */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold text-foreground">
               Smart Operational Recommendations
-            </h2>
+            </h1>
+            <Badge variant="neutral">{perms.scopeLabel}</Badge>
+            <Badge variant="outline" className="font-mono text-[11px]">
+              {orgTimezone}
+            </Badge>
           </div>
-          <p className="mt-0.5 text-xs text-muted">
-            Evidence-based management advisories derived deterministically from analytics & active anomalies. Advisory only — never modifies operational data autonomously.
+          <p className="text-xs text-muted">
+            Evidence-based management advisories synthesized deterministically from operational records and active anomalies. Advisory only — never modifies operational data autonomously.
           </p>
         </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <Button
+            type="button"
             size="sm"
             variant="outline"
-            onClick={() => setShowRunsModal(true)}
+            className="min-h-9 xl:hidden"
+            onClick={() => setMobilePane((prev) => (prev === 'list' ? 'detail' : 'list'))}
+            data-testid="toggle-recommendation-view-btn"
           >
-            <History className="mr-1.5 h-3.5 w-3.5" />
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            {mobilePane === 'list'
+              ? 'View Detail'
+              : `Recommendation List (${formatCount(items.length)})`}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-h-9"
+            onClick={() => setRunsModalOpen(true)}
+          >
+            <History className="h-3.5 w-3.5" aria-hidden="true" />
             Evaluation Runs
           </Button>
-          {isAdmin && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-h-9"
+            onClick={() => setRulesModalOpen(true)}
+          >
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            View Rules
+          </Button>
+          {perms.canEvaluateNow ? (
             <Button
+              type="button"
               size="sm"
+              variant="primary"
+              className="min-h-9"
               isLoading={generateMutation.isPending}
+              disabled={generateMutation.isPending}
               onClick={() => generateMutation.mutate()}
             >
-              <Play className="mr-1.5 h-3.5 w-3.5" />
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
               Evaluate Now
             </Button>
-          )}
+          ) : null}
         </div>
       </div>
 
-      {/* KPI Strip */}
-      {overview && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-muted">Total Recommendations</p>
-            <p className="mt-1 text-2xl font-bold text-foreground">{overview.totalRecommendations}</p>
+      {/* Role-Scoped Filtered KPI Strip (Full Filtered Dataset) */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Total Recommendations
+            </span>
+            <Lightbulb className="h-4 w-4 text-primary" aria-hidden="true" />
           </div>
-          <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-muted">Open Advisory</p>
-            <p className="mt-1 text-2xl font-bold text-primary">{overview.openCount}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-muted">High Priority Open</p>
-            <p className="mt-1 text-2xl font-bold text-danger">{overview.highPriorityOpenCount}</p>
-          </div>
-          <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-muted">In Progress</p>
-            <p className="mt-1 text-2xl font-bold text-foreground">
-              {overview.acknowledgedCount + overview.inProgressCount}
-            </p>
-          </div>
-          <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-muted">Implemented</p>
-            <p className="mt-1 text-2xl font-bold text-success">{overview.implementedCount}</p>
-          </div>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+            {overview ? formatCount(kpi.total) : '—'}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">Across filtered scope</p>
         </div>
-      )}
 
-      {/* Category Distribution Chart */}
-      {overview && overview.byCategory.some((c) => c.count > 0) && (
-        <div className="rounded-xl border border-border bg-surface p-4 shadow-xs">
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
-            Recommendations by Operational Category
-          </h3>
-          <div className="h-44 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={overview.byCategory}>
-                <CartesianGrid {...CHART_GRID_PROPS} />
-                <XAxis dataKey="category" tick={CHART_AXIS_TICK} />
-                <YAxis allowDecimals={false} tick={CHART_AXIS_TICK} />
-                <Tooltip contentStyle={TOOLTIP_STYLE} />
-                <Bar dataKey="count" fill={CHART_COLORS.primary} radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              High Priority Open
+            </span>
+            <ShieldAlert className="h-4 w-4 text-danger-text" aria-hidden="true" />
           </div>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+            {overview ? formatCount(kpi.highPriorityOpen) : '—'}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {overview
+              ? `${formatCount(kpi.highPriorityTotal)} total high-priority`
+              : 'Loading priority counts'}
+          </p>
         </div>
-      )}
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-border bg-surface p-3.5 sm:grid-cols-2 lg:grid-cols-6">
-        <div className="relative lg:col-span-2">
-          <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-            aria-label="Search recommendations by rule or title"
-            placeholder="Search rule or recommendation..."
-            className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-3 text-xs text-foreground focus:border-primary focus:outline-none"
-          />
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Pending & Actionable
+            </span>
+            <Clock className="h-4 w-4 text-warning-text" aria-hidden="true" />
+          </div>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+            {overview ? formatCount(kpi.pendingActionable) : '—'}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {overview
+              ? `${formatCount(kpi.openCount)} open · ${formatCount(kpi.acknowledgedAndInProgress)} in review`
+              : 'Loading status counts'}
+          </p>
         </div>
-        {isSuperAdmin && (
-          <select
-            aria-label="Filter recommendations by organization"
-            value={selectedOrgId}
-            onChange={(e) => {
-              setSelectedOrgId(e.target.value);
-              setSelectedTeamId('');
-              setPage(1);
-            }}
-            className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-          >
-            <option value="">All Organizations</option>
-            {orgOptions.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <select
-          value={selectedTeamId}
-          onChange={(e) => {
-            setSelectedTeamId(e.target.value);
-            setPage(1);
-          }}
-          className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-        >
-          <option value="">All Teams</option>
-          {teamOptions.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={categoryFilter}
-          onChange={(e) => {
-            setCategoryFilter(e.target.value as RecommendationCategory | '');
-            setPage(1);
-          }}
-          className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-        >
-          <option value="">All Categories</option>
-          <option value="ATTENDANCE">Attendance</option>
-          <option value="VISITS">Visits</option>
-          <option value="ASSIGNMENTS">Assignments</option>
-          <option value="CUSTOMERS">Customers</option>
-          <option value="WORKFORCE">Workforce</option>
-        </select>
-        <div className="flex gap-2">
-          <select
-            value={priorityFilter}
-            onChange={(e) => {
-              setPriorityFilter(e.target.value as RecommendationPriority | '');
-              setPage(1);
-            }}
-            className="w-1/2 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground"
-          >
-            <option value="">Priority</option>
-            <option value="HIGH">High</option>
-            <option value="MEDIUM">Medium</option>
-            <option value="LOW">Low</option>
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as RecommendationStatus | '');
-              setPage(1);
-            }}
-            className="w-1/2 rounded-lg border border-border bg-background px-2 py-1.5 text-xs text-foreground"
-          >
-            <option value="">Status</option>
-            <option value="OPEN">Open</option>
-            <option value="ACKNOWLEDGED">Acknowledged</option>
-            <option value="IN_PROGRESS">In Progress</option>
-            <option value="IMPLEMENTED">Implemented</option>
-            <option value="DISMISSED">Dismissed</option>
-            <option value="EXPIRED">Expired</option>
-          </select>
+
+        <div className="rounded-xl border border-border bg-surface p-3.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+              Implemented
+            </span>
+            <CheckCircle2 className="h-4 w-4 text-success-text" aria-hidden="true" />
+          </div>
+          <p className="mt-1.5 text-2xl font-bold tabular-nums text-foreground">
+            {overview ? formatCount(kpi.implementedCount) : '—'}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {overview
+              ? `${formatCount(kpi.dismissedAndExpiredCount)} dismissed or expired`
+              : 'Loading completion counts'}
+          </p>
         </div>
       </div>
 
-      {/* Main Split View */}
-      {listQuery.isLoading ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <ListSkeleton rows={4} label="Loading recommendations" />
-          </div>
-          <div className="lg:col-span-7">
-            <DetailDrawerSkeleton sections={3} />
-          </div>
-        </div>
-      ) : items.length === 0 ? (
-        <EmptyState
-          title="No operational recommendations found"
-          description="Run an evaluation or adjust filters to inspect advisory recommendations."
-        />
-      ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Left List */}
-          <div className="space-y-2.5 lg:col-span-5">
-            {items.map((item) => {
-              const isSelected = activeId === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSelectedId(item.id)}
-                  className={`w-full rounded-xl border p-3.5 text-left transition-colors ${
-                    isSelected
-                      ? 'border-primary bg-primary-tint/50 shadow-xs'
-                      : 'border-border bg-surface hover:border-primary/40'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant={PRIORITY_BADGE[item.priority]}>{item.priority}</Badge>
-                      <Badge variant={STATUS_BADGE[item.status]}>{item.status}</Badge>
-                    </div>
-                    <span className="text-[11px] font-medium text-muted">{item.category}</span>
-                  </div>
-                  <p className="mt-2 line-clamp-2 text-sm font-semibold text-foreground">
-                    {item.title}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-                    <span>
-                      {item.teamName ?? item.customerName ?? item.organizationName ?? 'Organization'}
-                    </span>
-                    <span>Evaluated {item.lastEvaluatedAt.slice(0, 10)}</span>
-                  </div>
-                </button>
-              );
-            })}
+      {/* Filtered Analytics Charts */}
+      {overview && overview.totalRecommendations > 0 ? (
+        <RecommendationChartsSection overview={overview} />
+      ) : null}
 
-            {meta && meta.totalPages > 1 && (
-              <div className="flex items-center justify-between pt-2 text-xs text-muted">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                >
-                  Previous
-                </Button>
-                <span>
-                  Page {meta.page} of {meta.totalPages} ({meta.total} total)
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={page >= meta.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {/* Right Detail Panel */}
-          <div className="lg:col-span-7">
-            {detailQuery.isLoading && !selectedRec ? (
-              <div className="rounded-xl border border-border bg-surface p-5">
-                <DetailDrawerSkeleton sections={3} />
-              </div>
-            ) : selectedRec ? (
-              <div className="space-y-4 rounded-xl border border-border bg-surface p-5 shadow-xs">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={PRIORITY_BADGE[selectedRec.priority]}>
-                        {selectedRec.priority} PRIORITY
-                      </Badge>
-                      <Badge variant={STATUS_BADGE[selectedRec.status]}>{selectedRec.status}</Badge>
-                      <span className="rounded bg-surface-subtle px-2 py-0.5 font-mono text-[11px] text-muted">
-                        {selectedRec.ruleCode} v{selectedRec.ruleVersion}
-                      </span>
-                    </div>
-                    <h3 className="text-base font-bold text-foreground">{selectedRec.title}</h3>
-                    <p className="text-xs text-muted">
-                      Scope: {selectedRec.employeeName ?? selectedRec.customerName ?? selectedRec.teamName ?? selectedRec.organizationName ?? 'Organization'}
-                      {' · '}Evidence v{selectedRec.evidenceVersion}
-                      {' · '}Expires {selectedRec.expiresAt.slice(0, 10)}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      isLoading={enhanceMutation.isPending}
-                      onClick={() =>
-                        enhanceMutation.mutate({
-                          id: selectedRec.id,
-                          force: selectedRec.explanationStatus === 'COMPLETED',
-                        })
-                      }
-                    >
-                      <Sparkles className="mr-1.5 h-3.5 w-3.5 text-primary" />
-                      {selectedRec.aiExplanation ? 'Refresh AI Explanation' : 'AI Explain'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      isLoading={discussMutation.isPending}
-                      onClick={() => discussMutation.mutate(selectedRec.id)}
-                    >
-                      <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
-                      Discuss with AI
-                    </Button>
-                  </div>
-                </div>
-
-                <p className="text-sm leading-relaxed text-foreground">{selectedRec.summary}</p>
-
-                {/* Linked Anomaly Deep Link */}
-                {selectedRec.sourceAnomalyId && (
-                  <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2 text-xs">
-                    <span>
-                      Linked Anomaly: <strong>{selectedRec.sourceAnomalyTitle ?? selectedRec.sourceAnomalyId}</strong>
-                    </span>
-                    <Link
-                      href={`/intelligence?tab=anomalies&anomalyId=${selectedRec.sourceAnomalyId}`}
-                      className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                    >
-                      Inspect Anomaly <ExternalLink className="h-3 w-3" />
-                    </Link>
-                  </div>
-                )}
-
-                {/* Bound Metric References */}
-                {selectedRec.metricReferences.length > 0 && (
-                  <div>
-                    <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                      Supporting Quantitative Evidence
-                    </h4>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {selectedRec.metricReferences.map((ref) => (
-                        <div
-                          key={`${ref.metricKey}-${ref.scopeLabel}`}
-                          className="rounded-lg border border-border bg-background p-2.5 text-xs"
-                        >
-                          <p className="font-medium text-muted">{ref.label}</p>
-                          <p className="mt-0.5 text-base font-bold text-foreground">
-                            {ref.observedValue}{' '}
-                            <span className="text-xs font-normal text-muted">{ref.unit}</span>
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-muted">
-                            {ref.baselineOrThreshold !== null
-                              ? `Threshold / Baseline: ${ref.baselineOrThreshold} ${ref.unit} · `
-                              : ''}
-                            {ref.periodStart} to {ref.periodEnd}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Suggested Review Steps */}
-                <div>
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                    Suggested Management Review Steps ({selectedRec.suggestedActionType})
-                  </h4>
-                  <ul className="space-y-1.5 text-xs text-foreground">
-                    {selectedRec.suggestedActions.map((step) => (
-                      <li key={step} className="flex items-start gap-2">
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                        <span>{step}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* AI Explanation Box */}
-                {selectedRec.aiExplanation && (
-                  <div className="rounded-lg border border-primary/30 bg-primary-tint/30 p-3.5 text-xs">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="font-semibold text-primary">
-                        {selectedRec.aiExplanation.isSystemFallback
-                          ? 'System-Generated Explanation'
-                          : `AI Explanation (${selectedRec.aiExplanation.model ?? 'Gemini'})`}
-                      </span>
-                      <span className="text-[11px] text-muted">
-                        {selectedRec.aiExplanation.generatedAt.slice(0, 16).replace('T', ' ')}
-                      </span>
-                    </div>
-                    <p className="text-foreground">{selectedRec.aiExplanation.explanation}</p>
-                    <p className="mt-1.5 text-muted">{selectedRec.aiExplanation.whyRelevant}</p>
-                  </div>
-                )}
-
-                {/* Limitations */}
-                {selectedRec.limitations.length > 0 && (
-                  <div className="rounded-lg border border-border bg-background p-3 text-xs text-muted">
-                    <div className="mb-1 flex items-center gap-1.5 font-semibold text-foreground">
-                      <AlertCircle className="h-3.5 w-3.5 text-warning" />
-                      Evidence Scope & Limitations
-                    </div>
-                    <ul className="list-disc space-y-0.5 pl-4">
-                      {selectedRec.limitations.map((lim) => (
-                        <li key={lim}>{lim}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Lifecycle Actions */}
-                <div className="space-y-2.5 border-t border-border pt-4">
-                  <textarea
-                    rows={2}
-                    value={reviewNotes}
-                    onChange={(e) => setReviewNotes(e.target.value)}
-                    placeholder="Add management review notes (required for Implemented, Dismissed, or Reopen)..."
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    {selectedRec.status === 'OPEN' && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={statusMutation.isPending}
-                        onClick={() =>
-                          statusMutation.mutate({
-                            id: selectedRec.id,
-                            status: 'ACKNOWLEDGED',
-                            notes: reviewNotes || undefined,
-                          })
-                        }
-                      >
-                        Acknowledge
-                      </Button>
-                    )}
-                    {(selectedRec.status === 'OPEN' || selectedRec.status === 'ACKNOWLEDGED') && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={statusMutation.isPending}
-                        onClick={() =>
-                          statusMutation.mutate({
-                            id: selectedRec.id,
-                            status: 'IN_PROGRESS',
-                            notes: reviewNotes || undefined,
-                          })
-                        }
-                      >
-                        Start Review
-                      </Button>
-                    )}
-                    {(selectedRec.status === 'OPEN' ||
-                      selectedRec.status === 'ACKNOWLEDGED' ||
-                      selectedRec.status === 'IN_PROGRESS') && (
-                      <>
-                        <Button
-                          size="sm"
-                          disabled={statusMutation.isPending}
-                          onClick={() =>
-                            statusMutation.mutate({
-                              id: selectedRec.id,
-                              status: 'IMPLEMENTED',
-                              notes: reviewNotes,
-                            })
-                          }
-                        >
-                          Confirm Implemented
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={statusMutation.isPending}
-                          onClick={() =>
-                            statusMutation.mutate({
-                              id: selectedRec.id,
-                              status: 'DISMISSED',
-                              notes: reviewNotes,
-                            })
-                          }
-                        >
-                          Dismiss
-                        </Button>
-                      </>
-                    )}
-                    {(selectedRec.status === 'IMPLEMENTED' ||
-                      selectedRec.status === 'DISMISSED' ||
-                      selectedRec.status === 'EXPIRED') && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={statusMutation.isPending}
-                        onClick={() =>
-                          statusMutation.mutate({
-                            id: selectedRec.id,
-                            status: 'OPEN',
-                            notes: reviewNotes,
-                          })
-                        }
-                      >
-                        <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                        Reopen
-                      </Button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Review History Timeline */}
-                {historyQuery.data && historyQuery.data.length > 0 && (
-                  <div className="border-t border-border pt-3">
-                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
-                      <Clock className="h-3.5 w-3.5" />
-                      Lifecycle Audit History
-                    </h4>
-                    <div className="space-y-1.5 text-xs">
-                      {historyQuery.data.map((ev) => (
-                        <div key={ev.id} className="rounded-lg bg-background px-3 py-2">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-foreground">
-                              {ev.actorName}: {ev.previousStatus} → {ev.newStatus}
-                            </span>
-                            <span className="text-[11px] text-muted">
-                              {ev.createdAt.slice(0, 16).replace('T', ' ')}
-                            </span>
-                          </div>
-                          {ev.notes && <p className="mt-0.5 text-muted">{ev.notes}</p>}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <EmptyState
-                title="Select a recommendation"
-                description="Choose any recommendation from the list to inspect evidence and manage review lifecycle."
-              />
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Evaluation Runs Modal */}
-      <Modal
-        open={showRunsModal}
-        onClose={() => setShowRunsModal(false)}
-        title="Recommendation Generation Runs"
-      >
-        <div className="space-y-2 text-xs">
-          {runsQuery.isLoading ? (
-            <ListSkeleton rows={3} compact label="Loading run history" />
-          ) : (runsQuery.data ?? []).length === 0 ? (
-            <p className="text-muted">No recommendation evaluation runs recorded yet.</p>
-          ) : (
-            (runsQuery.data ?? []).map((run) => (
-              <div
-                key={run.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background p-2.5"
+      {/* Master-Detail Workspace */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        {/* Left Pane: Search, Filters, List, Pagination */}
+        <section
+          aria-label="Recommendations list and filters"
+          className={`w-full shrink-0 space-y-3 rounded-xl border border-border bg-surface p-3.5 shadow-xs xl:w-[380px] 2xl:w-[400px] ${
+            mobilePane === 'list' ? 'block' : 'hidden xl:block'
+          }`}
+        >
+          {/* Debounced Search */}
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted"
+              aria-hidden="true"
+            />
+            <Input
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Search recommendations by title, rule, entity, or summary"
+              placeholder="Search title, rule, employee, team..."
+              className="h-9 pl-8 pr-8 text-xs"
+            />
+            {searchInput ? (
+              <button
+                type="button"
+                aria-label="Clear recommendation search"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedSearch('');
+                  setPage(1);
+                }}
+                className="absolute right-2 top-2 rounded p-0.5 text-muted hover:text-foreground"
               >
-                <div>
-                  <p className="font-semibold text-foreground">
-                    {run.triggerType} · {run.status}
-                  </p>
-                  <p className="text-[11px] text-muted">
-                    {run.organizationName ?? 'Organization'} · Generated {run.generatedCount} · Expired {run.expiredCount}
-                  </p>
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+
+          {/* Primary Select Filters */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <Select
+              label="Priority"
+              value={priorityFilter}
+              onChange={(val) => {
+                setPriorityFilter(val as RecommendationPriority | 'ALL');
+                setPage(1);
+              }}
+              options={RECOMMENDATION_PRIORITY_OPTIONS}
+            />
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(val) => {
+                setStatusFilter(val as RecommendationStatus | 'ALL');
+                setPage(1);
+              }}
+              options={RECOMMENDATION_STATUS_OPTIONS}
+            />
+            <Select
+              label="Category"
+              value={categoryFilter}
+              onChange={(val) => {
+                setCategoryFilter(val as RecommendationCategory | 'ALL');
+                setPage(1);
+              }}
+              options={RECOMMENDATION_CATEGORY_OPTIONS}
+            />
+            <Select
+              label="Sort By"
+              value={sortBy}
+              onChange={(val) => {
+                setSortBy(val as RecommendationSortBy);
+                setPage(1);
+              }}
+              options={RECOMMENDATION_SORT_OPTIONS}
+            />
+          </div>
+
+          {/* Expandable Advanced Filters */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-8 px-2 text-xs"
+              aria-expanded={moreFiltersOpen}
+              onClick={() => setMoreFiltersOpen((prev) => !prev)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              {moreFiltersOpen ? 'Fewer Filters' : 'More Filters'}
+              {activeFilterCount > 0 ? (
+                <Badge variant="neutral" className="ml-1 text-[10px]">
+                  {activeFilterCount}
+                </Badge>
+              ) : null}
+            </Button>
+            {activeFilterCount > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2 text-xs text-primary"
+                onClick={resetAllFilters}
+              >
+                Reset Filters
+              </Button>
+            ) : null}
+          </div>
+
+          {moreFiltersOpen ? (
+            <div className="space-y-2.5 rounded-lg border border-border bg-surface-subtle/35 p-2.5">
+              <Select
+                label="Generation Source"
+                value={sourceFilter}
+                onChange={(val) => {
+                  setSourceFilter(val as RecommendationGenerationSource | 'ALL');
+                  setPage(1);
+                }}
+                options={RECOMMENDATION_SOURCE_OPTIONS}
+              />
+              <Select
+                label="Generation Rule"
+                value={ruleFilter}
+                onChange={(val) => {
+                  setRuleFilter(val);
+                  setPage(1);
+                }}
+                options={RECOMMENDATION_RULE_OPTIONS}
+              />
+              <Select
+                label="Team Scope"
+                value={teamFilter}
+                onChange={(val) => {
+                  setTeamFilter(val);
+                  setPage(1);
+                }}
+                options={teamSelectOptions}
+              />
+              <VisitEntityPicker
+                id="recommendations-employee-picker"
+                label="Affected Employee"
+                placeholder="All Authorized Employees"
+                searchPlaceholder="Search name or code..."
+                value={employeeFilter}
+                onChange={(val) => {
+                  setEmployeeFilter(val);
+                  setPage(1);
+                }}
+                isLoading={filtersQuery.isLoading}
+                options={[
+                  { value: '', label: 'All Authorized Employees' },
+                  ...employeeOptions.map((emp) => ({
+                    value: emp.id,
+                    label: `${emp.firstName} ${emp.lastName}`,
+                    sublabel: emp.employeeCode ?? undefined,
+                  })),
+                ]}
+              />
+              <Select
+                label={`Evaluation Window (${orgTimezone})`}
+                value={datePreset}
+                onChange={(val) => {
+                  const preset = val as RecommendationDatePreset;
+                  setDatePreset(preset);
+                  if (preset !== 'custom') {
+                    const range = computeRecommendationDatePresetRange(preset, orgTimezone);
+                    setStartDate(range.startDate);
+                    setEndDate(range.endDate);
+                  }
+                  setPage(1);
+                }}
+                options={[
+                  { value: 'all', label: 'All Recorded Dates' },
+                  { value: 'today', label: 'Today' },
+                  { value: 'last_7_days', label: 'Last 7 Days' },
+                  { value: 'last_30_days', label: 'Last 30 Days' },
+                  { value: 'custom', label: 'Custom Range' },
+                ]}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label htmlFor="recommendations-filter-start">From</Label>
+                  <Input
+                    id="recommendations-filter-start"
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      setDatePreset('custom');
+                      setStartDate(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 text-xs"
+                  />
                 </div>
-                <span className="text-[11px] text-muted">
-                  {run.createdAt.slice(0, 16).replace('T', ' ')}
-                </span>
+                <div className="space-y-1">
+                  <Label htmlFor="recommendations-filter-end">To</Label>
+                  <Input
+                    id="recommendations-filter-end"
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => {
+                      setDatePreset('custom');
+                      setEndDate(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 text-xs"
+                  />
+                </div>
               </div>
-            ))
+              {dateValidation.error ? (
+                <InlineErrorBanner message={dateValidation.error} />
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* List Body */}
+          {dateFilterInvalid ? (
+            <EmptyState
+              title="Adjust date filters"
+              description={dateValidation.error ?? 'Select a valid chronological date window.'}
+              action={
+                <Button type="button" size="sm" variant="outline" onClick={resetAllFilters}>
+                  Reset Filters
+                </Button>
+              }
+            />
+          ) : listQuery.isLoading ? (
+            <RecommendationListSkeleton rows={5} />
+          ) : items.length === 0 ? (
+            <EmptyState
+              title={
+                activeFilterCount > 0
+                  ? 'No recommendations match these filters.'
+                  : 'No operational recommendations found'
+              }
+              description={
+                activeFilterCount > 0
+                  ? 'Try clearing or widening one or more filter criteria.'
+                  : perms.canEvaluateNow
+                    ? 'Run an evaluation to inspect evidence-grounded operational advisories.'
+                    : 'Recommendations within your authorized team scope will appear once evaluated.'
+              }
+              action={
+                activeFilterCount > 0 ? (
+                  <Button type="button" size="sm" variant="outline" onClick={resetAllFilters}>
+                    Reset Filters
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div className="space-y-2">
+              {items.map((item) => {
+                const isSelected = activeRecId === item.id;
+                const src = getRecommendationSource(item);
+                const entityLabel = buildRecommendationEntityLabel(item);
+                const catShort = RECOMMENDATION_CATEGORY_LABELS[item.category]?.short ?? item.category;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-recommendation-item="true"
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => handleSelectRec(item.id)}
+                    className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                      isSelected
+                        ? 'border-primary bg-primary-tint/35 shadow-xs'
+                        : 'border-border/80 bg-surface hover:border-primary/40 hover:bg-surface-subtle/30'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <PriorityBadge priority={item.priority} />
+                        <RecStatusBadge status={item.status} />
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-muted">
+                        {src === 'ANOMALY_LINKED' ? (
+                          <Link2 className="h-3 w-3 text-primary" aria-hidden="true" />
+                        ) : (
+                          <Activity className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {catShort}
+                      </span>
+                    </div>
+                    <p className="mt-2 line-clamp-2 text-xs font-semibold leading-snug text-foreground">
+                      {item.title}
+                    </p>
+                    <p className="mt-1 line-clamp-2 text-[11px] text-muted">{item.summary}</p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                      <span className="truncate font-medium">{entityLabel}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {item.lastEvaluatedAt.slice(0, 10)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+
+              {meta ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted">
+                  <span className="tabular-nums">
+                    Showing {formatCount((meta.page - 1) * meta.limit + 1)}–
+                    {formatCount(Math.min(meta.page * meta.limit, meta.total))} of{' '}
+                    {formatCount(meta.total)}
+                  </span>
+                  {meta.totalPages > 1 ? (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2"
+                        disabled={page <= 1}
+                        aria-label="Previous recommendation page"
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                      <span className="px-1 tabular-nums">
+                        {meta.page}/{meta.totalPages}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2"
+                        disabled={page >= meta.totalPages}
+                        aria-label="Next recommendation page"
+                        onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           )}
-        </div>
-      </Modal>
+        </section>
+
+        {/* Right Pane: Detailed Recommendation Evidence & Review */}
+        <section
+          aria-label="Selected recommendation details"
+          className={`min-w-0 flex-1 rounded-xl border border-border bg-surface p-5 shadow-xs ${
+            mobilePane === 'detail' ? 'block' : 'hidden xl:block'
+          }`}
+        >
+          {detailQuery.isLoading && !selectedRec ? (
+            <RecommendationDetailSkeleton />
+          ) : detailQuery.isError ? (
+            <ErrorState
+              title="Unable to load recommendation details"
+              description="Could not fetch full evidence and review controls for this recommendation."
+              onRetry={() => void detailQuery.refetch()}
+            />
+          ) : selectedRec ? (
+            <RecommendationDetailView
+              recommendation={selectedRec}
+              history={historyQuery.data ?? []}
+              historyLoading={historyQuery.isLoading}
+              historyError={historyQuery.isError}
+              onRetryHistory={() => void historyQuery.refetch()}
+              reviewNotes={reviewNotes}
+              onReviewNotesChange={setReviewNotes}
+              onImmediateStatusUpdate={(nextStatus) =>
+                statusMutation.mutate({
+                  id: selectedRec.id,
+                  status: nextStatus,
+                  expectedStatus: selectedRec.status,
+                  notes: reviewNotes.trim() || undefined,
+                })
+              }
+              onRequestConfirmStatus={(nextStatus) => setPendingConfirmStatus(nextStatus)}
+              isUpdatingStatus={statusMutation.isPending}
+              onEnhance={(force) => enhanceMutation.mutate({ id: selectedRec.id, force })}
+              isEnhancing={enhanceMutation.isPending}
+              onDiscuss={() => discussMutation.mutate(selectedRec.id)}
+              isDiscussing={discussMutation.isPending}
+            />
+          ) : (
+            <EmptyState
+              title="Select a recommendation"
+              description="Choose any advisory from the list to inspect deterministic evidence, linked anomalies, and review history."
+            />
+          )}
+        </section>
+      </div>
+
+      {/* Confirmation & Inspection Modals */}
+      <RecommendationStatusConfirmModal
+        recommendation={selectedRec ?? null}
+        targetStatus={pendingConfirmStatus}
+        reviewNotes={reviewNotes}
+        onReviewNotesChange={setReviewNotes}
+        isPending={statusMutation.isPending}
+        onClose={() => setPendingConfirmStatus(null)}
+        onConfirm={() => {
+          if (!selectedRec || !pendingConfirmStatus) return;
+          statusMutation.mutate({
+            id: selectedRec.id,
+            status: pendingConfirmStatus,
+            expectedStatus: selectedRec.status,
+            notes: reviewNotes.trim(),
+          });
+        }}
+      />
+
+      <RecommendationRulesModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        rules={rulesQuery.data ?? []}
+        isLoading={rulesQuery.isLoading}
+        isError={rulesQuery.isError}
+        onRetry={() => void rulesQuery.refetch()}
+      />
+
+      <RecommendationRunsModal
+        open={runsModalOpen}
+        onClose={() => setRunsModalOpen(false)}
+        runs={runsQuery.data ?? []}
+        isLoading={runsQuery.isLoading}
+        isError={runsQuery.isError}
+        onRetry={() => void runsQuery.refetch()}
+      />
     </div>
   );
 }

@@ -91,4 +91,6 @@
    - Minimum `4.5:1` contrast for all body/badge/caption text; `3:1` for UI borders & icons.
    - Every `<input>` and `<select>` (including table search bars & date pickers) must have an associated `<label>` or explicit `aria-label` (currently 7+ screens fail on search inputs).
    - Visible `2px` focus ring (`focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2`) on all links, tabs, buttons, and custom triggers.
-   - Touch targets `>= 36x36px` on mobile/tablet controls (`>= 32x32px` on compact desktop icon buttons).
+   - Touch targets `>= 36x36px` on mobile/tablet controls (`h-9 w-9` on dialog close, toast dismiss, sidebar collapse/expand, and mobile header controls; `>= 24x24px` minimum for inline dense triggers such as `KpiStatCard` `<Info>` tooltips and compact card links).
+   - Every scrollable `.overflow-x-auto` table or code block must expose `tabIndex={0}` and `aria-label` so keyboard users can pan horizontally without a pointer.
+   - Public `/` landing and dashboard workspaces neutralize `<h1>` to Slate Charcoal (`#1E242B` / `text-foreground`) and ensure every route exposes an explicit `<h1>` landmark with skip-link navigation to `#main-content`.

@@ -62,6 +62,7 @@ import {
   ExportReportDto,
   GenerateReportDto,
   ListReportsQueryDto,
+  ReportOverviewQueryDto,
   UpdateReportScheduleDto,
 } from './dto/reports.dto';
 import { IntelligenceQueryDto } from './dto/intelligence-query.dto';
@@ -740,9 +741,28 @@ export class IntelligenceController {
     return this.recommendationService.listGenerationRuns(actor, organizationId);
   }
 
+  @Get('recommendation-rules')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
+  @ApiOperation({ summary: 'List deterministic Smart Recommendation rule definitions' })
+  listRecommendationRules(@CurrentUser() actor: AuthenticatedUser) {
+    return this.recommendationService.listRuleDefinitions(actor);
+  }
+
   // ============================================================================
   // AI REPORT GENERATION & DOWNLOADABLE EXPORTS
   // ============================================================================
+
+  @Get('reports/overview')
+  @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
+  @RequirePermissions(PERMISSIONS.INTELLIGENCE_READ, PERMISSIONS.ANALYTICS_READ)
+  @ApiOperation({ summary: 'Get role-scoped AI reports overview KPIs, breakdowns, and daily trend' })
+  getReportsOverview(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query() query: ReportOverviewQueryDto,
+  ) {
+    return this.reportService.getReportsOverview(actor, query);
+  }
 
   @Get('reports')
   @Roles(SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER)
@@ -831,9 +851,11 @@ export class IntelligenceController {
     @Res({ passthrough: false }) res: Response,
   ) {
     const file = await this.reportService.downloadReportFile({ actor, reportId: id, fileId });
+    const safeFileName = file.fileName.replace(/["\r\n\\]/g, '_');
     res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
     res.send(file.buffer);
   }
 

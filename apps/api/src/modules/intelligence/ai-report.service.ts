@@ -1,5 +1,7 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   HttpException,
   HttpStatus,
@@ -25,6 +27,7 @@ import type {
   AuthenticatedUser,
   IntelligenceReportFileRecord,
   IntelligenceReportNarrative,
+  IntelligenceReportOverviewStats,
   IntelligenceReportRecord,
   IntelligenceReportScheduleRecord,
   IntelligenceReportSummaryRecord,
@@ -39,13 +42,19 @@ import { RedisService } from '@/common/redis/redis.service';
 import { StorageService } from '@/common/storage/storage.service';
 import { PrismaService } from '@/database/prisma.service';
 import { withPrismaRls, type RlsExecutionScope } from '@/database/rls.util';
-import { computeNextBriefingRunAt } from '../analytics/analytics-date.util';
+import {
+  computeNextBriefingRunAt,
+  formatDateKeyInTimezone,
+  localBoundaryToUtc,
+  sanitizeTimezone,
+} from '../analytics/analytics-date.util';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.module';
 import {
   CreateReportScheduleDto,
   GenerateReportDto,
   ListReportsQueryDto,
+  ReportOverviewQueryDto,
   UpdateReportScheduleDto,
 } from './dto/reports.dto';
 import { AIMetricsService } from './ai-metrics.service';
@@ -108,6 +117,14 @@ export class AIReportService {
       requestedTeamId: dto.teamId,
     });
 
+    await this.validateTargetEntityFilters({
+      actor,
+      organizationId: target.organizationId,
+      teamId: target.teamId,
+      employeeId: dto.employeeId,
+      customerId: dto.customerId,
+    });
+
     const cadence = (dto.cadence ?? 'CUSTOM') as AIBriefingType;
     const period = this.snapshotService.resolvePeriod({
       cadence,
@@ -155,13 +172,18 @@ export class AIReportService {
       );
       if (existingCompleted && (await this.isActorAuthorizedForReport(actor, existingCompleted))) {
         // Ensure any newly requested export format is rendered without invoking Gemini again!
+        let generatedMissingFormat = false;
         for (const fmt of requestedFormats) {
           const hasFile = existingCompleted.files.some(
             (f) => f.format === fmt && f.generationStatus === IntelligenceReportStatus.COMPLETED,
           );
           if (!hasFile) {
             await this.renderAndPersistFile(existingCompleted, fmt, this.rlsScope(actor));
+            generatedMissingFormat = true;
           }
+        }
+        if (generatedMissingFormat) {
+          await this.bumpOrgReportCacheVersion(existingCompleted.organizationId);
         }
         const refreshed = await this.findAuthorizedReport(actor, existingCompleted.id);
         return {
@@ -255,12 +277,166 @@ export class AIReportService {
         requestId,
       },
     });
+    await this.bumpOrgReportCacheVersion(target.organizationId);
 
     return {
       report: this.toReportRecord(updated),
       jobId,
       reused: false,
     };
+  }
+
+  async getReportsOverview(
+    actor: AuthenticatedUser,
+    query: ReportOverviewQueryDto,
+  ): Promise<IntelligenceReportOverviewStats> {
+    this.ensureWebActor(actor);
+    const { where, timezone, targetOrgId, teamIdsScope, startDateKey, endDateKey } =
+      await this.buildScopedListWhere(actor, query);
+
+    const days = query.days ?? 30;
+    const cacheKey = await this.buildOverviewCacheKey({
+      actor,
+      orgId: targetOrgId ?? 'all',
+      teamIdsScope,
+      query,
+      timezone,
+    });
+    if (cacheKey) {
+      try {
+        const cached = await this.redisService.getFlag(cacheKey);
+        if (cached) {
+          return JSON.parse(cached) as IntelligenceReportOverviewStats;
+        }
+      } catch {
+        // Ignore non-critical Redis cache read error
+      }
+    }
+
+    const todayKey = formatDateKeyInTimezone(new Date(), timezone);
+    const effectiveEndKey = endDateKey ?? todayKey;
+    const effectiveStartKey = startDateKey ?? this.addDaysToKey(effectiveEndKey, -(days - 1));
+    const trendDayKeys = this.buildBoundedTrendKeys(effectiveStartKey, effectiveEndKey, 90);
+    const trendStartKey = trendDayKeys[0] ?? effectiveStartKey;
+
+    const rows = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
+      db.intelligenceReport.findMany({
+        where,
+        select: {
+          reportType: true,
+          generationStatus: true,
+          scopeType: true,
+          generationMode: true,
+          createdAt: true,
+          generatedAt: true,
+        },
+      }),
+    );
+
+    const byTypeMap = new Map<IntelligenceReportType, number>([
+      ['EXECUTIVE_PERFORMANCE', 0],
+      ['ATTENDANCE', 0],
+      ['VISIT_PERFORMANCE', 0],
+      ['ASSIGNMENT_PERFORMANCE', 0],
+      ['WORKFORCE_OPERATIONS', 0],
+      ['CUSTOMER_ENGAGEMENT', 0],
+      ['ANOMALY_REVIEW', 0],
+      ['CUSTOM_INTELLIGENCE', 0],
+    ]);
+    const byStatusMap = new Map<IntelligenceReportStatus, number>([
+      ['QUEUED', 0],
+      ['GENERATING', 0],
+      ['COMPLETED', 0],
+      ['FAILED', 0],
+      ['CANCELLED', 0],
+    ]);
+    const byScopeMap = new Map<AIBriefingScopeType, number>([
+      ['ORGANIZATION', 0],
+      ['TEAM', 0],
+      ['PLATFORM', 0],
+    ]);
+    const byModeMap = new Map<AIBriefingGenerationMode, number>([
+      ['ON_DEMAND', 0],
+      ['SCHEDULED', 0],
+    ]);
+
+    const trendMap = new Map<
+      string,
+      { date: string; count: number; completedCount: number; failedCount: number }
+    >();
+    for (const dk of trendDayKeys) {
+      trendMap.set(dk, { date: dk, count: 0, completedCount: 0, failedCount: 0 });
+    }
+
+    let completedCount = 0;
+    let queuedCount = 0;
+    let generatingCount = 0;
+    let failedCount = 0;
+    let cancelledCount = 0;
+    let scheduledCount = 0;
+    let onDemandCount = 0;
+
+    for (const r of rows) {
+      byTypeMap.set(r.reportType, (byTypeMap.get(r.reportType) ?? 0) + 1);
+      byStatusMap.set(r.generationStatus, (byStatusMap.get(r.generationStatus) ?? 0) + 1);
+      byScopeMap.set(r.scopeType, (byScopeMap.get(r.scopeType) ?? 0) + 1);
+      byModeMap.set(r.generationMode, (byModeMap.get(r.generationMode) ?? 0) + 1);
+
+      if (r.generationStatus === 'COMPLETED') completedCount += 1;
+      else if (r.generationStatus === 'QUEUED') queuedCount += 1;
+      else if (r.generationStatus === 'GENERATING') generatingCount += 1;
+      else if (r.generationStatus === 'FAILED') failedCount += 1;
+      else if (r.generationStatus === 'CANCELLED') cancelledCount += 1;
+
+      if (r.generationMode === 'SCHEDULED') scheduledCount += 1;
+      else onDemandCount += 1;
+
+      const refDate = r.generatedAt ?? r.createdAt;
+      const dk = formatDateKeyInTimezone(refDate, timezone);
+      if (dk >= trendStartKey && dk <= effectiveEndKey) {
+        const bucket = trendMap.get(dk);
+        if (bucket) {
+          bucket.count += 1;
+          if (r.generationStatus === 'COMPLETED') bucket.completedCount += 1;
+          if (r.generationStatus === 'FAILED') bucket.failedCount += 1;
+        }
+      }
+    }
+
+    const result: IntelligenceReportOverviewStats = {
+      totalReports: rows.length,
+      completedCount,
+      queuedCount,
+      generatingCount,
+      processingCount: queuedCount + generatingCount,
+      failedCount,
+      cancelledCount,
+      scheduledCount,
+      onDemandCount,
+      timezone,
+      periodStart: effectiveStartKey,
+      periodEnd: effectiveEndKey,
+      byType: Array.from(byTypeMap.entries()).map(([reportType, count]) => ({ reportType, count })),
+      byStatus: Array.from(byStatusMap.entries()).map(([status, count]) => ({ status, count })),
+      byScope: Array.from(byScopeMap.entries())
+        .filter(([scope, count]) => scope !== 'PLATFORM' || count > 0)
+        .map(([scopeType, count]) => ({ scopeType, count })),
+      byGenerationMode: Array.from(byModeMap.entries()).map(([generationMode, count]) => ({
+        generationMode,
+        count,
+      })),
+      recentTrend: Array.from(trendMap.values()),
+    };
+
+    if (cacheKey) {
+      try {
+        await this.redisService.setFlag(cacheKey, JSON.stringify(result), 45);
+      } catch {
+        // Ignore non-critical cache write failure
+      }
+    }
+
+    return result;
   }
 
   async listReports(
@@ -271,13 +447,14 @@ export class AIReportService {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
-    const where = await this.buildScopedListWhere(actor, query);
+    const { where } = await this.buildScopedListWhere(actor, query);
+    const orderBy = this.buildListOrderBy(query.sortBy, query.sortOrder);
 
     const [items, total] = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
       Promise.all([
         db.intelligenceReport.findMany({
           where,
-          orderBy: [{ generatedAt: 'desc' }, { createdAt: 'desc' }],
+          orderBy,
           skip,
           take: limit,
           select: {
@@ -349,7 +526,7 @@ export class AIReportService {
     const page = query.page ?? 1;
     const limit = Math.min(10, query.limit ?? 5);
     const skip = (page - 1) * limit;
-    const where = await this.buildScopedListWhere(actor, query);
+    const { where } = await this.buildScopedListWhere(actor, query);
 
     const [items, total] = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
       Promise.all([
@@ -381,34 +558,87 @@ export class AIReportService {
 
   private async buildScopedListWhere(
     actor: AuthenticatedUser,
-    query: ListReportsQueryDto,
-  ): Promise<Prisma.IntelligenceReportWhereInput> {
+    query: {
+      reportType?: IntelligenceReportType;
+      generationStatus?: IntelligenceReportStatus;
+      scopeType?: 'PLATFORM' | 'ORGANIZATION' | 'TEAM';
+      generationMode?: 'ON_DEMAND' | 'SCHEDULED';
+      organizationId?: string;
+      teamId?: string;
+      employeeId?: string;
+      startDate?: string;
+      endDate?: string;
+      search?: string;
+    },
+  ): Promise<{
+    where: Prisma.IntelligenceReportWhereInput;
+    timezone: string;
+    targetOrgId: string | null;
+    teamIdsScope: string[];
+    startDateKey?: string;
+    endDateKey?: string;
+  }> {
     const where: Prisma.IntelligenceReportWhereInput = { deletedAt: null };
+    const andClauses: Prisma.IntelligenceReportWhereInput[] = [];
     if (query.reportType) where.reportType = query.reportType as IntelligenceReportType;
     if (query.generationStatus) {
       where.generationStatus = query.generationStatus as IntelligenceReportStatus;
     }
+    if (query.generationMode) {
+      where.generationMode = query.generationMode as AIBriefingGenerationMode;
+    }
+
+    let targetOrgId: string | null = null;
+    let teamIdsScope: string[] = [];
+    let timezone = sanitizeTimezone(actor.organization?.timezone ?? 'UTC');
 
     if (actor.role === SystemRole.SUPER_ADMIN) {
-      if (query.organizationId) where.organizationId = query.organizationId;
+      if (query.organizationId) {
+        where.organizationId = query.organizationId;
+        targetOrgId = query.organizationId;
+      }
       if (query.teamId) where.teamId = query.teamId;
+      if (query.scopeType) where.scopeType = query.scopeType as AIBriefingScopeType;
     } else if (actor.role === SystemRole.ORGANIZATION_ADMIN) {
       const orgId = this.scopeService.requireOrganizationId(actor);
       if (query.organizationId && query.organizationId !== orgId) {
         throw new ForbiddenException('Cross-organization report access is denied.');
       }
+      targetOrgId = orgId;
       where.organizationId = orgId;
-      where.scopeType = { in: [AIBriefingScopeType.ORGANIZATION, AIBriefingScopeType.TEAM] };
-      if (query.teamId) where.teamId = query.teamId;
+      if (query.scopeType === 'PLATFORM') {
+        throw new ForbiddenException('Platform-wide reports are restricted to Super Admin.');
+      }
+      where.scopeType = query.scopeType
+        ? (query.scopeType as AIBriefingScopeType)
+        : { in: [AIBriefingScopeType.ORGANIZATION, AIBriefingScopeType.TEAM] };
+      if (query.teamId) {
+        if (this.prisma.team?.findFirst) {
+          const team = await this.prisma.team.findFirst({
+            where: { id: query.teamId, organizationId: orgId, deletedAt: null },
+            select: { id: true },
+          });
+          if (!team) {
+            throw new ForbiddenException('Team filter is outside your authorized organization.');
+          }
+        }
+        where.teamId = query.teamId;
+        teamIdsScope = [query.teamId];
+      }
     } else if (actor.role === SystemRole.TEAM_LEADER) {
       const orgId = this.scopeService.requireOrganizationId(actor);
       if (query.organizationId && query.organizationId !== orgId) {
         throw new ForbiddenException('Cross-organization report access is denied.');
       }
+      if (query.scopeType === 'PLATFORM' || query.scopeType === 'ORGANIZATION') {
+        throw new ForbiddenException('Team Leaders can only view team-scoped reports.');
+      }
+      targetOrgId = orgId;
       const tlScope = await this.scopeService.getTeamLeaderScope(actor);
       if (query.teamId && !tlScope.teamIds.includes(query.teamId)) {
         throw new ForbiddenException('You can only view reports for your assigned teams.');
       }
+      teamIdsScope = query.teamId ? [query.teamId] : tlScope.teamIds;
       where.organizationId = orgId;
       where.scopeType = AIBriefingScopeType.TEAM;
       if (query.teamId) {
@@ -421,12 +651,56 @@ export class AIReportService {
       }
     }
 
-    const search = query.search?.trim();
-    if (search) {
-      where.AND = [{ title: { contains: search, mode: 'insensitive' } }];
+    if (targetOrgId && !actor.organization?.timezone && this.prisma.organization?.findFirst) {
+      const orgRow = await this.prisma.organization.findFirst({
+        where: { id: targetOrgId, deletedAt: null },
+        select: { timezone: true },
+      });
+      if (orgRow?.timezone) timezone = sanitizeTimezone(orgRow.timezone);
     }
 
-    return where;
+    if (query.employeeId) {
+      await this.validateTargetEntityFilters({
+        actor,
+        organizationId: targetOrgId,
+        teamId: query.teamId ?? null,
+        employeeId: query.employeeId,
+      });
+      andClauses.push({
+        filters: { path: ['employeeId'], equals: query.employeeId },
+      });
+    }
+
+    const { startDateKey, endDateKey, startUtc, endUtc } = this.parseDateRangeBounds(
+      query.startDate,
+      query.endDate,
+      timezone,
+    );
+    if (startUtc || endUtc) {
+      andClauses.push({
+        createdAt: {
+          ...(startUtc ? { gte: startUtc } : {}),
+          ...(endUtc ? { lte: endUtc } : {}),
+        },
+      });
+    }
+
+    const search = query.search?.trim();
+    if (search) {
+      andClauses.push({
+        OR: [
+          { title: { contains: search, mode: 'insensitive' } },
+          { team: { name: { contains: search, mode: 'insensitive' } } },
+          { organization: { name: { contains: search, mode: 'insensitive' } } },
+        ],
+      });
+    }
+
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
+    }
+
+    return { where, timezone, targetOrgId, teamIdsScope, startDateKey, endDateKey };
   }
 
   async getReport(actor: AuthenticatedUser, id: string): Promise<IntelligenceReportRecord> {
@@ -463,41 +737,50 @@ export class AIReportService {
       );
     }
 
-    const updated = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
-      db.intelligenceReport.update({
-        where: { id: existing.id },
+    const transitioned = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
+      db.intelligenceReport.updateMany({
+        where: {
+          id: existing.id,
+          generationStatus: {
+            in: [IntelligenceReportStatus.FAILED, IntelligenceReportStatus.CANCELLED],
+          },
+          deletedAt: null,
+        },
         data: {
           generationStatus: IntelligenceReportStatus.QUEUED,
           errorCode: null,
           errorMessage: null,
         },
-        include: {
-          organization: { select: { name: true } },
-          team: { select: { name: true } },
-          files: true,
-        },
       }),
     );
+    if (transitioned.count === 0) {
+      throw new ConflictException('Report status changed concurrently; refresh before retrying.');
+    }
+
+    const existingFormats = Array.from(new Set(existing.files.map((f) => f.format)));
+    const requestedFormats: IntelligenceReportFormat[] =
+      existingFormats.length > 0 ? existingFormats : ['PDF'];
 
     const jobId = await this.enqueueJob(
       {
-        reportId: updated.id,
+        reportId: existing.id,
         actorUserId: actor.id,
-        scheduleId: updated.scheduleId,
-        generationMode: updated.generationMode,
-        requestedFormats: ['PDF'],
+        scheduleId: existing.scheduleId,
+        generationMode: existing.generationMode,
+        requestedFormats,
       },
-      `report-${updated.id}-retry-${Date.now()}`,
+      `report-${existing.id}-retry-${Date.now()}`,
       this.rlsScope(actor),
     );
 
     const finalRecord = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
       db.intelligenceReport.update({
-        where: { id: updated.id },
+        where: { id: existing.id },
         data: { jobId },
         include: {
           organization: { select: { name: true } },
           team: { select: { name: true } },
+          requestedByUser: { select: { firstName: true, lastName: true } },
           files: true,
         },
       }),
@@ -509,8 +792,9 @@ export class AIReportService {
       action: 'INTELLIGENCE_REPORT_RETRIED',
       resourceType: 'intelligence_report',
       resourceId: finalRecord.id,
-      afterState: { requestId, jobId },
+      afterState: { requestId, jobId, requestedFormats },
     });
+    await this.bumpOrgReportCacheVersion(finalRecord.organizationId);
 
     return { report: this.toReportRecord(finalRecord), jobId };
   }
@@ -536,6 +820,7 @@ export class AIReportService {
     }
 
     const saved = await this.renderAndPersistFile(report, format, this.rlsScope(actor));
+    await this.bumpOrgReportCacheVersion(report.organizationId);
     return this.toFileRecord(saved);
   }
 
@@ -555,7 +840,11 @@ export class AIReportService {
     }
 
     const scopePrefix = report.organizationId ?? 'platform';
-    const buffer = await this.storageService.readReportObject(file.storageKey, scopePrefix);
+    const buffer = await this.storageService.readReportObject(
+      file.storageKey,
+      scopePrefix,
+      file.checksum || undefined,
+    );
 
     await this.auditService.record({
       organizationId: report.organizationId,
@@ -579,16 +868,19 @@ export class AIReportService {
       throw new ForbiddenException('You can only delete reports you created.');
     }
 
-    for (const file of report.files) {
-      await this.storageService.deleteReportObject(file.storageKey);
-    }
-
-    await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
-      db.intelligenceReport.update({
-        where: { id: report.id },
+    const softDeleted = await withPrismaRls(this.prisma, this.rlsScope(actor), (db) =>
+      db.intelligenceReport.updateMany({
+        where: { id: report.id, deletedAt: null },
         data: { deletedAt: new Date() },
       }),
     );
+    if (softDeleted.count === 0) {
+      throw new NotFoundException('Intelligence report not found.');
+    }
+
+    for (const file of report.files) {
+      await this.storageService.deleteReportObject(file.storageKey);
+    }
 
     await this.auditService.record({
       organizationId: report.organizationId,
@@ -597,6 +889,7 @@ export class AIReportService {
       resourceType: 'intelligence_report',
       resourceId: report.id,
     });
+    await this.bumpOrgReportCacheVersion(report.organizationId);
 
     return { deleted: true };
   }
@@ -635,10 +928,35 @@ export class AIReportService {
     };
 
     const narrative = report.narrativeContent as IntelligenceReportNarrative | null;
+    const snapshot =
+      report.reportSnapshot && typeof report.reportSnapshot === 'object'
+        ? (report.reportSnapshot as Record<string, unknown>)
+        : {};
+    const kpis = (snapshot.kpis ?? {}) as Record<string, { current?: number }>;
+    const metricBits = [
+      kpis.attendanceRate?.current !== undefined ? `Attendance ${kpis.attendanceRate.current}%` : null,
+      kpis.completedVisits?.current !== undefined ? `Visits ${kpis.completedVisits.current}` : null,
+      kpis.visitVerificationRate?.current !== undefined
+        ? `Verification ${kpis.visitVerificationRate.current}%`
+        : null,
+      kpis.assignmentCompletionRate?.current !== undefined
+        ? `Assignment Completion ${kpis.assignmentCompletionRate.current}%`
+        : null,
+    ].filter(Boolean);
+    const scopeLabel = report.team?.name ?? report.organization?.name ?? 'Authorized Scope';
+    const provenanceLabel = report.isSystemFallback
+      ? 'System-Generated Narrative'
+      : `AI-Assisted (${report.model ?? report.provider ?? 'gemini'})`;
+    const limitations = Array.isArray(report.limitations) ? (report.limitations as string[]) : [];
+
     const summaryText = [
-      `Reference Report: ${report.title}`,
-      `Type: ${report.reportType} | Period: ${report.periodStartKey} to ${report.periodEndKey} (${report.timezone})`,
-      narrative?.executiveSummary ? `Executive Summary: ${narrative.executiveSummary.slice(0, 500)}` : '',
+      `Reference Report ID: ${report.id}`,
+      `Title: ${report.title}`,
+      `Type: ${report.reportType} | Scope: ${scopeLabel} | Provenance: ${provenanceLabel}`,
+      `Period: ${report.periodStartKey} to ${report.periodEndKey} (${report.timezone})`,
+      metricBits.length > 0 ? `Snapshot KPIs: ${metricBits.join(', ')}` : '',
+      narrative?.executiveSummary ? `Executive Summary: ${narrative.executiveSummary.slice(0, 420)}` : '',
+      limitations.length > 0 ? `Limitations: ${limitations.slice(0, 2).join('; ').slice(0, 200)}` : '',
     ]
       .filter(Boolean)
       .join('\n')
@@ -953,6 +1271,7 @@ export class AIReportService {
             data: { jobId },
           }),
         );
+        await this.bumpOrgReportCacheVersion(sched.organizationId);
         enqueued += 1;
       } catch (err) {
         this.logger.warn(`Failed report schedule ${sched.id}: ${(err as Error).message}`);
@@ -1197,6 +1516,7 @@ export class AIReportService {
       );
 
       await this.syncScheduleStatus(record.scheduleId, IntelligenceReportStatus.COMPLETED, recordScope);
+      await this.bumpOrgReportCacheVersion(record.organizationId);
       const totalDurationMs = Date.now() - startedAt;
       this.metricsService?.recordReportGenerationDuration(totalDurationMs);
       await this.usageQuota?.recordUsage({
@@ -1241,6 +1561,7 @@ export class AIReportService {
         }),
       );
       await this.syncScheduleStatus(record.scheduleId, IntelligenceReportStatus.FAILED, recordScope);
+      await this.bumpOrgReportCacheVersion(record.organizationId);
       if (record.generationMode === AIBriefingGenerationMode.SCHEDULED && record.requestedByUserId) {
         await this.notificationsService.createInAppNotification({
           userId: record.requestedByUserId,
@@ -1530,6 +1851,7 @@ export class AIReportService {
         include: {
           organization: { select: { name: true } },
           team: { select: { name: true } },
+          requestedByUser: { select: { firstName: true, lastName: true } },
           files: { orderBy: { createdAt: 'asc' } },
         },
       }),
@@ -1542,6 +1864,192 @@ export class AIReportService {
       throw new ForbiddenException('You are not authorized to access this intelligence report.');
     }
     return record;
+  }
+
+  private async validateTargetEntityFilters(params: {
+    actor: AuthenticatedUser;
+    organizationId: string | null;
+    teamId: string | null;
+    employeeId?: string;
+    customerId?: string;
+  }): Promise<void> {
+    const { actor, organizationId, teamId, employeeId, customerId } = params;
+    if (employeeId) {
+      if (!organizationId) {
+        throw new ForbiddenException('Employee filter requires an organization scope.');
+      }
+      const emp = await this.prisma.user.findFirst({
+        where: { id: employeeId, organizationId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!emp) {
+        throw new ForbiddenException('Selected employee is outside your authorized organization.');
+      }
+      if (teamId || actor.role === SystemRole.TEAM_LEADER) {
+        const memberships = await this.prisma.teamMember.findMany({
+          where: { userId: employeeId, organizationId, team: { deletedAt: null } },
+          select: { teamId: true },
+        });
+        const memberTeamIds = memberships.map((m) => m.teamId);
+        if (teamId && !memberTeamIds.includes(teamId)) {
+          throw new ForbiddenException('Selected employee does not belong to the chosen team.');
+        }
+        if (actor.role === SystemRole.TEAM_LEADER) {
+          const tlScope = await this.scopeService.getTeamLeaderScope(actor);
+          const hasAuthorizedTeam = memberTeamIds.some((tid) => tlScope.teamIds.includes(tid));
+          if (!hasAuthorizedTeam) {
+            throw new ForbiddenException('Selected employee is outside your authorized team scope.');
+          }
+        }
+      }
+    }
+
+    if (customerId) {
+      if (!organizationId) {
+        throw new ForbiddenException('Customer filter requires an organization scope.');
+      }
+      const customer = await this.prisma.customer.findFirst({
+        where: { id: customerId, organizationId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!customer) {
+        throw new ForbiddenException('Selected customer is outside your authorized organization.');
+      }
+    }
+  }
+
+  private parseDateRangeBounds(
+    startDate: string | undefined,
+    endDate: string | undefined,
+    timezone: string,
+  ): {
+    startDateKey?: string;
+    endDateKey?: string;
+    startUtc?: Date;
+    endUtc?: Date;
+  } {
+    if (!startDate && !endDate) return {};
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+    const cleanStart = startDate?.trim() || undefined;
+    const cleanEnd = endDate?.trim() || undefined;
+    if (cleanStart && !dateRegex.test(cleanStart)) {
+      throw new BadRequestException('startDate must use YYYY-MM-DD format.');
+    }
+    if (cleanEnd && !dateRegex.test(cleanEnd)) {
+      throw new BadRequestException('endDate must use YYYY-MM-DD format.');
+    }
+    const assertCalendar = (dk: string, label: string) => {
+      const parsed = new Date(`${dk}T00:00:00.000Z`);
+      if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dk) {
+        throw new BadRequestException(`${label} "${dk}" is not a valid calendar date.`);
+      }
+      return parsed;
+    };
+    const startDt = cleanStart ? assertCalendar(cleanStart, 'startDate') : null;
+    const endDt = cleanEnd ? assertCalendar(cleanEnd, 'endDate') : null;
+    if (startDt && endDt) {
+      if (startDt > endDt) {
+        throw new BadRequestException('startDate cannot be later than endDate.');
+      }
+      const daySpan = Math.floor((endDt.getTime() - startDt.getTime()) / 86_400_000) + 1;
+      if (daySpan > 366) {
+        throw new BadRequestException('Date filter range cannot exceed 366 days.');
+      }
+    }
+    return {
+      startDateKey: cleanStart,
+      endDateKey: cleanEnd,
+      startUtc: cleanStart ? localBoundaryToUtc(cleanStart, timezone, false) : undefined,
+      endUtc: cleanEnd ? localBoundaryToUtc(cleanEnd, timezone, true) : undefined,
+    };
+  }
+
+  private addDaysToKey(dateKey: string, deltaDays: number): string {
+    const dt = new Date(`${dateKey}T00:00:00.000Z`);
+    dt.setUTCDate(dt.getUTCDate() + deltaDays);
+    return dt.toISOString().slice(0, 10);
+  }
+
+  private buildBoundedTrendKeys(startKey: string, endKey: string, maxDays: number): string[] {
+    const endDt = new Date(`${endKey}T00:00:00.000Z`);
+    let curDt = new Date(`${startKey}T00:00:00.000Z`);
+    const span = Math.floor((endDt.getTime() - curDt.getTime()) / 86_400_000) + 1;
+    if (span > maxDays) {
+      curDt = new Date(endDt.getTime());
+      curDt.setUTCDate(curDt.getUTCDate() - (maxDays - 1));
+    }
+    const keys: string[] = [];
+    while (curDt <= endDt) {
+      keys.push(curDt.toISOString().slice(0, 10));
+      curDt.setUTCDate(curDt.getUTCDate() + 1);
+    }
+    return keys;
+  }
+
+  private buildListOrderBy(
+    sortBy?: 'generatedAt' | 'createdAt' | 'title' | 'reportType',
+    sortOrder?: 'asc' | 'desc',
+  ): Prisma.IntelligenceReportOrderByWithRelationInput[] {
+    const dir = sortOrder === 'asc' ? 'asc' : 'desc';
+    if (sortBy === 'title') return [{ title: dir }, { createdAt: 'desc' }, { id: 'asc' }];
+    if (sortBy === 'reportType') return [{ reportType: dir }, { createdAt: 'desc' }, { id: 'asc' }];
+    if (sortBy === 'createdAt') return [{ createdAt: dir }, { id: 'asc' }];
+    return [{ generatedAt: dir }, { createdAt: dir }, { id: 'asc' }];
+  }
+
+  private async getOrgReportCacheVersion(orgId: string): Promise<string> {
+    try {
+      const val = await this.redisService.getFlag(`ai:rep:ver:${orgId}`);
+      return val ?? '1';
+    } catch {
+      return '1';
+    }
+  }
+
+  private async bumpOrgReportCacheVersion(orgId: string | null | undefined): Promise<void> {
+    if (!orgId) return;
+    try {
+      await this.redisService.incrementWithTtl(`ai:rep:ver:${orgId}`, 86400);
+    } catch {
+      // Ignore non-critical cache invalidation failure
+    }
+  }
+
+  private async buildOverviewCacheKey(params: {
+    actor: AuthenticatedUser;
+    orgId: string;
+    teamIdsScope: string[];
+    query: ReportOverviewQueryDto;
+    timezone: string;
+  }): Promise<string | null> {
+    try {
+      const ver = await this.getOrgReportCacheVersion(params.orgId);
+      const roleScope =
+        params.actor.role === SystemRole.TEAM_LEADER
+          ? `tl:${params.actor.id}:${[...params.teamIdsScope].sort().join(',')}`
+          : params.actor.role;
+      const hash = createHash('sha256')
+        .update(
+          JSON.stringify({
+            reportType: params.query.reportType ?? null,
+            generationStatus: params.query.generationStatus ?? null,
+            scopeType: params.query.scopeType ?? null,
+            generationMode: params.query.generationMode ?? null,
+            teamId: params.query.teamId ?? null,
+            employeeId: params.query.employeeId ?? null,
+            startDate: params.query.startDate ?? null,
+            endDate: params.query.endDate ?? null,
+            search: params.query.search?.trim() ?? null,
+            days: params.query.days ?? 30,
+            timezone: params.timezone,
+          }),
+        )
+        .digest('hex')
+        .slice(0, 20);
+      return `ai:rep:ov:${params.orgId}:v${ver}:${roleScope}:${hash}`;
+    } catch {
+      return null;
+    }
   }
 
   private async findAuthorizedSchedule(actor: AuthenticatedUser, scheduleId: string) {
@@ -1823,6 +2331,7 @@ export class AIReportService {
     teamId: string | null;
     team?: { name: string } | null;
     requestedByUserId: string | null;
+    requestedByUser?: { firstName: string; lastName: string } | null;
     title: string;
     periodStartKey: string;
     periodEndKey: string;
@@ -1870,6 +2379,9 @@ export class AIReportService {
       teamId: row.teamId,
       teamName: row.team?.name ?? null,
       requestedByUserId: row.requestedByUserId,
+      requestedByName: row.requestedByUser
+        ? [row.requestedByUser.firstName, row.requestedByUser.lastName].filter(Boolean).join(' ') || null
+        : null,
       title: row.title,
       periodStartKey: row.periodStartKey,
       periodEndKey: row.periodEndKey,

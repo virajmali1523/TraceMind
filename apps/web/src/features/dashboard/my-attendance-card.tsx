@@ -379,7 +379,7 @@ export function MyAttendanceCard({ showHistoryLink = true }: { showHistoryLink?:
           {showHistoryLink ? (
             <Link
               href="/attendance?view=self"
-              className="inline-flex shrink-0 items-center gap-1 font-semibold text-primary hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               data-testid="my-attendance-history-link"
             >
               <span>My Attendance History</span>

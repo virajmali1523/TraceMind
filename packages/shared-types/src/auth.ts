@@ -63,6 +63,7 @@ export interface AuthenticatedUser {
   email: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
   role: SystemRole;
   platform: ClientPlatform;
   permissions: PermissionCode[];

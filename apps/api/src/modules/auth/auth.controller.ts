@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Req,
   Res,
@@ -19,11 +20,13 @@ import { AllowPlatforms } from '@/common/decorators/platform.decorator';
 import { Public } from '@/common/decorators/public.decorator';
 import { AuthService } from './auth.service';
 import {
+  ChangePasswordDto,
   ForgotPasswordDto,
   LoginDto,
   RefreshTokenDto,
   RegisterOrganizationDto,
   ResetPasswordDto,
+  UpdateProfileDto,
 } from './dto/auth.dto';
 
 @ApiTags('Authentication')
@@ -165,7 +168,53 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get authenticated user profile, role, permissions, and tenant' })
   me(@CurrentUser() user: AuthenticatedUser) {
-    return user;
+    return this.authService.getProfile(user);
+  }
+
+  @Patch('me')
+  @AllowPlatforms('web', 'mobile')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update authenticated user profile fields (firstName, lastName, phone)' })
+  updateMe(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateProfileDto,
+    @Req() req: Request,
+  ) {
+    return this.authService.updateProfile(user, dto, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
+  @Post('change-password')
+  @AllowPlatforms('web', 'mobile')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Change authenticated user password and revoke other sessions' })
+  changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangePasswordDto,
+    @Req() req: Request,
+  ) {
+    const cookieToken = req.cookies?.[API_CONSTANTS.refreshTokenCookieName] as string | undefined;
+    return this.authService.changePassword(user, dto, cookieToken, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
+  @Post('logout-other-sessions')
+  @AllowPlatforms('web', 'mobile')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke all other active refresh token sessions for current user' })
+  logoutOtherSessions(@CurrentUser() user: AuthenticatedUser, @Req() req: Request) {
+    const cookieToken = req.cookies?.[API_CONSTANTS.refreshTokenCookieName] as string | undefined;
+    return this.authService.logoutOtherSessions(user, cookieToken, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
   }
 
   @Public()

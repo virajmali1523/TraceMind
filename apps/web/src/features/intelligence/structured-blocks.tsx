@@ -154,7 +154,10 @@ export function StructuredBlocksView({ blocks }: { blocks?: AIStructuredBlock[] 
           return (
             <div
               key={`${block.title}-${idx}`}
-              className="max-w-full overflow-x-auto rounded-lg border border-border bg-surface"
+              tabIndex={0}
+              role="region"
+              aria-label={`Scrollable comparison table: ${block.title}`}
+              className="max-w-full overflow-x-auto rounded-lg border border-border bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
               <div className="border-b border-border bg-surface-subtle px-3 py-2 text-xs font-semibold text-foreground">
                 {block.title}

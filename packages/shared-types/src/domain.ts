@@ -457,6 +457,14 @@ export interface AnomalyRuleConfigurationView {
   updatedAt: string | null;
 }
 
+export interface AnomalyRuleMetadataSummary {
+  name: string;
+  description: string;
+  severityCriteria: string;
+  requiredData: string;
+  supportedEntities: Array<'ORGANIZATION' | 'TEAM' | 'EMPLOYEE' | 'CUSTOMER'>;
+}
+
 export interface OperationalAnomalyRecord {
   id: string;
   organizationId: string;
@@ -469,6 +477,7 @@ export interface OperationalAnomalyRecord {
   customerName?: string | null;
   ruleCode: string;
   ruleVersion: number;
+  ruleDefinition?: AnomalyRuleMetadataSummary | null;
   category: AnomalyCategory;
   severity: AnomalySeverity;
   status: AnomalyStatus;
@@ -530,8 +539,13 @@ export interface AnomalyOverviewStats {
   resolvedCount: number;
   dismissedCount: number;
   highSeverityOpenCount: number;
+  highSeverityCount?: number;
+  timezone?: string;
+  periodStart?: string;
+  periodEnd?: string;
   byCategory: Array<{ category: AnomalyCategory; count: number }>;
   bySeverity: Array<{ severity: AnomalySeverity; count: number }>;
+  byStatus?: Array<{ status: AnomalyStatus; count: number }>;
   recentTrend: Array<{ date: string; count: number; highSeverity: number }>;
 }
 
@@ -561,6 +575,24 @@ export type RecommendationExplanationStatus =
   | 'COMPLETED'
   | 'SYSTEM_FALLBACK'
   | 'FAILED';
+
+export type RecommendationGenerationSource = 'ANOMALY_LINKED' | 'DIRECT_OPERATIONAL';
+
+export interface RecommendationRuleMetadataSummary {
+  ruleCode: string;
+  ruleVersion: number;
+  category: RecommendationCategory;
+  name: string;
+  description: string;
+  requiredEvidence: string;
+  eligibilitySummary: string;
+  priorityCriteria: string;
+  supportedEntities: Array<'ORGANIZATION' | 'TEAM' | 'EMPLOYEE' | 'CUSTOMER'>;
+  suggestedActionType: string;
+  minimumSampleSize: number;
+  defaultTtlDays: number;
+  linkedAnomalyRules: string[];
+}
 
 export type RecommendationRunTriggerType = 'SCHEDULED' | 'MANUAL' | 'POST_ANOMALY';
 export type RecommendationRunStatus = 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
@@ -601,8 +633,12 @@ export interface OperationalRecommendationRecord {
   sourceAnomalyId: string | null;
   sourceAnomalyTitle: string | null;
   sourceAnomalySeverity: AnomalySeverity | null;
+  sourceAnomalyStatus?: AnomalyStatus | null;
+  sourceAnomalyRuleCode?: string | null;
+  source?: RecommendationGenerationSource;
   ruleCode: string;
   ruleVersion: number;
+  ruleDefinition?: RecommendationRuleMetadataSummary;
   category: RecommendationCategory;
   priority: RecommendationPriority;
   status: RecommendationStatus;
@@ -666,8 +702,15 @@ export interface RecommendationOverviewStats {
   dismissedCount: number;
   expiredCount: number;
   highPriorityOpenCount: number;
+  highPriorityCount?: number;
+  timezone?: string;
+  periodStart?: string;
+  periodEnd?: string;
   byCategory: Array<{ category: RecommendationCategory; count: number }>;
   byPriority: Array<{ priority: RecommendationPriority; count: number }>;
+  byStatus?: Array<{ status: RecommendationStatus; count: number }>;
+  bySource?: Array<{ source: RecommendationGenerationSource; count: number }>;
+  recentTrend?: Array<{ date: string; count: number; highPriority: number }>;
 }
 
 export type IntelligenceReportType =
@@ -724,6 +767,7 @@ export interface IntelligenceReportSummaryRecord {
   teamId: string | null;
   teamName: string | null;
   requestedByUserId: string | null;
+  requestedByName?: string | null;
   title: string;
   periodStartKey: string;
   periodEndKey: string;
@@ -753,6 +797,7 @@ export interface IntelligenceReportRecord {
   teamId: string | null;
   teamName: string | null;
   requestedByUserId: string | null;
+  requestedByName?: string | null;
   title: string;
   periodStartKey: string;
   periodEndKey: string;
@@ -802,6 +847,31 @@ export interface IntelligenceReportScheduleRecord {
   lastRunAt: string | null;
   lastStatus: IntelligenceReportStatus | null;
   createdAt: string;
+}
+
+export interface IntelligenceReportOverviewStats {
+  totalReports: number;
+  completedCount: number;
+  queuedCount: number;
+  generatingCount: number;
+  processingCount: number;
+  failedCount: number;
+  cancelledCount: number;
+  scheduledCount: number;
+  onDemandCount: number;
+  timezone: string;
+  periodStart: string;
+  periodEnd: string;
+  byType: Array<{ reportType: IntelligenceReportType; count: number }>;
+  byStatus: Array<{ status: IntelligenceReportStatus; count: number }>;
+  byScope: Array<{ scopeType: AIBriefingScopeType; count: number }>;
+  byGenerationMode: Array<{ generationMode: AIBriefingGenerationMode; count: number }>;
+  recentTrend: Array<{
+    date: string;
+    count: number;
+    completedCount: number;
+    failedCount: number;
+  }>;
 }
 
 export type AIUsageFeatureType =

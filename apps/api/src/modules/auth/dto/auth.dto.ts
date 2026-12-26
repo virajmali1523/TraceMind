@@ -106,3 +106,45 @@ export class ResetPasswordDto {
   @Matches(/[0-9]/, { message: 'Password must contain a number' })
   newPassword!: string;
 }
+
+export class UpdateProfileDto {
+  @ApiPropertyOptional({ example: 'Elena' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(60)
+  firstName?: string;
+
+  @ApiPropertyOptional({ example: 'Vance' })
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(60)
+  lastName?: string;
+
+  @ApiPropertyOptional({ example: '+919820011223', nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(24)
+  phone?: string | null;
+}
+
+export class ChangePasswordDto {
+  @ApiProperty({ description: 'Current account password' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  currentPassword!: string;
+
+  @ApiProperty({
+    example: 'NewStrongPass123!',
+    description: 'Min 10 chars with uppercase, lowercase, and digit',
+  })
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  @Matches(/[A-Z]/, { message: 'Password must contain an uppercase letter' })
+  @Matches(/[a-z]/, { message: 'Password must contain a lowercase letter' })
+  @Matches(/[0-9]/, { message: 'Password must contain a number' })
+  newPassword!: string;
+}

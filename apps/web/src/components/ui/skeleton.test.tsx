@@ -5,7 +5,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DataTable, type DataTableColumn } from './data-table';
 import { Skeleton, TextSkeleton } from './skeleton';
 import {
+  AIReportsWorkspaceSkeleton,
   AnalyticsSectionSkeleton,
+  AnomaliesWorkspaceSkeleton,
+  AnomalyDetailSkeleton,
+  AnomalyListSkeleton,
   AskTraceMindWorkspaceSkeleton,
   AssignmentsPageSkeleton,
   AttendancePageSkeleton,
@@ -17,9 +21,17 @@ import {
   DetailDrawerSkeleton,
   HierarchySkeleton,
   IntelligenceWorkspaceSkeleton,
+  NotificationCenterSkeleton,
+  NotificationDropdownSkeleton,
   OperationalBriefingsWorkspaceSkeleton,
   PlatformAnalyticsSkeleton,
   PlatformDirectorySkeleton,
+  RecommendationDetailSkeleton,
+  RecommendationListSkeleton,
+  ReportDetailSkeleton,
+  ReportHistorySkeleton,
+  SettingsSkeleton,
+  SmartRecommendationsWorkspaceSkeleton,
   VisitEvidenceSkeleton,
   VisitsPageSkeleton,
   WorkforceDirectorySkeleton,
@@ -56,7 +68,20 @@ test('Layout-matched skeleton presets mark loading regions with aria-busy withou
     <BriefingDetailSkeleton key="briefing-det" />,
     <BriefingScheduleSkeleton key="briefing-sched" />,
     <IntelligenceWorkspaceSkeleton key="anomalies" mode="anomalies" />,
+    <AnomaliesWorkspaceSkeleton key="anomalies-ws" />,
+    <AnomalyListSkeleton key="anomalies-list" />,
+    <AnomalyDetailSkeleton key="anomalies-det" />,
+    <IntelligenceWorkspaceSkeleton key="recommendations" mode="recommendations" />,
+    <SmartRecommendationsWorkspaceSkeleton key="recommendations-ws" />,
+    <RecommendationListSkeleton key="recommendations-list" />,
+    <RecommendationDetailSkeleton key="recommendations-det" />,
     <IntelligenceWorkspaceSkeleton key="reports" mode="reports" />,
+    <AIReportsWorkspaceSkeleton key="reports-ws" />,
+    <ReportHistorySkeleton key="reports-hist" />,
+    <ReportDetailSkeleton key="reports-det" />,
+    <SettingsSkeleton key="settings" isAdmin />,
+    <NotificationCenterSkeleton key="notif-center" />,
+    <NotificationDropdownSkeleton key="notif-drop" />,
     <PlatformDirectorySkeleton
       key="platform-orgs"
       withAction
@@ -76,6 +101,7 @@ test('Layout-matched skeleton presets mark loading regions with aria-busy withou
 
   const platformHtml = renderToStaticMarkup(
     <PlatformDirectorySkeleton
+      key="platform-orgs-static"
       withAction
       headers={['Organization', 'Administered Scale', 'Tier', 'Created & TZ', 'Status', 'Actions']}
     />,

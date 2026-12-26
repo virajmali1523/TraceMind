@@ -150,7 +150,7 @@ export const DASHBOARD_NAV_ITEMS: NavItem[] = [
     href: '/settings',
     icon: Settings,
     section: 'Administration',
-    roles: [SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN],
+    roles: [SystemRole.SUPER_ADMIN, SystemRole.ORGANIZATION_ADMIN, SystemRole.TEAM_LEADER],
   },
 ];
 

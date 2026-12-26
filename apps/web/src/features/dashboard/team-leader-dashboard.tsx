@@ -460,7 +460,7 @@ export function TeamLeaderDashboard() {
             </div>
             <Link
               href="/workforce"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded py-1 text-xs font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span>My Employees</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
